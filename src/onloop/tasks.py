@@ -307,12 +307,25 @@ def cost_text(task: Mapping[str, Any], now: str) -> str | None:
 _REF_IS_CODE = re.compile(r"^(t-|f-|b-|pr#|issue#|task:|turn:|#|[a-z][a-z0-9_-]*/\d+$)")
 
 
+def plain_effect(effect: str, ref: Any = None) -> str:
+    """An effect as the asker wrote it; one written as a single token (`effect=approve-the-file-format`, as the
+    outcome grammar allows) in words, with what it lets go on: "Approve the file format, so m1 can go on"."""
+    effect = effect.strip()
+    if re.search(r"\s", effect) or not re.search(r"[-_]", effect):
+        return effect
+    words = re.sub(r"[-_]+", " ", effect).strip()
+    words = words[:1].upper() + words[1:]
+    if ref and str(ref).lower() not in words.lower():
+        words += f", so {ref} can go on"
+    return words
+
+
 def headline(task: Mapping[str, Any]) -> str:
     """What the task is, in plain words: its effect; else a sentence built from what is known. An outcome line is
     never the headline (finding #26): it is kept as `raw_line`, for hover and the drill-down."""
-    if task.get("effect"):
-        return str(task["effect"])
     title, ref = task.get("title"), task.get("ref")
+    if task.get("effect"):
+        return plain_effect(str(task["effect"]), ref)
     if title and not str(title).startswith("outcome:"):
         return f"An ask with no effect stated: {title}"
     if ref and not _REF_IS_CODE.match(str(ref)):

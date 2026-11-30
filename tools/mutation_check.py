@@ -1360,9 +1360,18 @@ MUTATIONS: list[tuple[str, str, str, str, list[str]]] = [
     (
         "a delivery is acked only by a turn with a valid outcome",
         "src/onloop/carrier/deliveries.py",
-        '"SELECT id FROM turns WHERE session_id = ? AND ended_at >= ? ORDER BY ended_at, last_seq LIMIT 1",',
-        '"SELECT id FROM turns WHERE session_id = ? AND ended_at >= ? AND parse_error IS NULL ORDER BY ended_at, last_seq LIMIT 1",',
+        '"SELECT id, ref FROM turns WHERE session_id = ? AND ended_at >= ? ORDER BY ended_at, last_seq LIMIT 1",',
+        '"SELECT id, ref FROM turns WHERE session_id = ? AND ended_at >= ? AND parse_error IS NULL ORDER BY ended_at, last_seq LIMIT 1",',
         ["tests/test_carrier.py::test_a_turn_without_an_outcome_line_still_acks_and_fails_nothing"],
+    ),
+    (
+        "a delivery about one item is acked only by a turn that answers it",
+        "src/onloop/carrier/deliveries.py",
+        'if r["item_id"] and answered and answered != r["item_id"].strip().lower():',
+        'if False and r["item_id"] and answered and answered != r["item_id"].strip().lower():',
+        [
+            "tests/test_carrier.py::test_a_turn_acks_only_the_item_it_answered_and_the_other_is_delivered_again"
+        ],
     ),
     (
         "the kill switch does not end a live run",

@@ -614,3 +614,29 @@ def test_onloop_writes_the_role_hooks_file_it_resumes_with(tmp_path):
 def test_a_carrier_without_onloopd_lock_is_its_own_writer(tmp_path):
     c = Carrier.__new__(Carrier)  # the class takes a lock or makes its own
     assert hasattr(Carrier, "w") and c is not None
+
+
+def test_a_turn_acks_only_the_item_it_answered_and_the_other_is_delivered_again(tmp_path):
+    """Fix (b) of the guided run's dry run: one run took two hand-offs (m2's and m1's) and its turn answered m2;
+    both were acked and m1's review was lost. A delivery about an item is acked only by a turn that answers it (or
+    names none); the other goes back, as a queue consumer acks only the message it processed."""
+    from onloop.carrier import deliveries as dlv
+
+    env = h.env(tmp_path, FAKE_OUTCOME="outcome: done ref=m2")
+    c = h.carrier(tmp_path, environ=env)
+    h.start(c)
+    with c.w() as led:
+        m2 = dlv.create(
+            led, role="builder", kind="message", body="review m2", retention_s=86400, item_id="m2"
+        )
+        m1 = dlv.create(
+            led, role="builder", kind="message", body="review m1", retention_s=86400, item_id="m1"
+        )
+        plain = dlv.create(led, role="builder", kind="message", body="a note", retention_s=86400)
+    c.tick()
+    assert h.delivery(c, m2)["state"] == "acked" and h.delivery(c, plain)["state"] == "acked"
+    row = h.delivery(c, m1)
+    assert (
+        row["state"] == "created" and row["acked_by_turn"] is None
+    )  # back in the queue, its attempt counted
+    assert "unanswered: the turn answered m2" in row["last_error"]

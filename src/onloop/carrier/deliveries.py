@@ -135,10 +135,13 @@ def mark(ledger: Ledger, kind: str, ids: Sequence[str], role: str, **extra: obje
 
 def ack_by_evidence(ledger: Ledger, *, run_id: str | None = None) -> list[tuple[str, str]]:
     """(delivery, turn) for each delivery now acked: a Stop-hook turn on its role's session ended at or after it was
-    written. The turn's outcome is not read."""
+    written. A delivery about one item (a hand-off, a milestone: `item_id`) is acked only by a turn whose outcome
+    answers that item, or names none; one the turn left unanswered goes back to be delivered again, its attempt
+    counted, as a queue consumer acks only the message it processed (the guided run's dry run: one reviewer run took
+    two hand-offs, answered one, and both were acked)."""
     where, args = ("AND d.run_id = ?", (run_id,)) if run_id else ("", ())
     rows = ledger.select(
-        "SELECT d.id, d.to_role, d.delivered_at, s.session_id FROM deliveries d "
+        "SELECT d.id, d.to_role, d.delivered_at, d.item_id, s.session_id FROM deliveries d "
         "JOIN role_sessions s ON s.id = d.to_role "
         f"WHERE d.state IN ('delivered', 'processing') AND d.delivered_at IS NOT NULL {where} ORDER BY d.id",
         args,
@@ -146,10 +149,21 @@ def ack_by_evidence(ledger: Ledger, *, run_id: str | None = None) -> list[tuple[
     out = []
     for r in rows:
         turn = ledger.select(
-            "SELECT id FROM turns WHERE session_id = ? AND ended_at >= ? ORDER BY ended_at, last_seq LIMIT 1",
+            "SELECT id, ref FROM turns WHERE session_id = ? AND ended_at >= ? ORDER BY ended_at, last_seq LIMIT 1",
             (r["session_id"], r["delivered_at"]),
         )
         if not turn:
+            continue
+        answered = (turn[0]["ref"] or "").strip().lower()
+        if r["item_id"] and answered and answered != r["item_id"].strip().lower():
+            fail(
+                ledger,
+                [r["id"]],
+                r["to_role"],
+                error=f"unanswered: the turn answered {turn[0]['ref']}, not {r['item_id']}",
+                retriable=True,
+                resend_mark=True,
+            )
             continue
         ledger.append(_event("delivery.acked", r["to_role"], {"id": r["id"], "turn": turn[0]["id"]}))
         out.append((r["id"], turn[0]["id"]))

@@ -14,6 +14,7 @@ from typing import Any
 from . import derive
 from . import project as proj
 from . import roadmap as rm
+from .tasks import headline
 
 CHECKLIST = [
     {
@@ -108,9 +109,12 @@ def build(ledger: Any, folder: pathlib.Path, now: str, driven: bool = True) -> d
     blocked_refs: dict[str, list[dict[str, Any]]] = {}
     if derive.has_tasks(ledger):
         for t in ledger.select(
-            "SELECT id, title, ref, author_role, opened_at FROM human_tasks WHERE resolved_at IS NULL AND ref IS NOT NULL"
+            "SELECT id, title, effect, ref, author_role, opened_at FROM human_tasks WHERE resolved_at IS NULL AND ref IS NOT NULL"
         ):
-            blocked_refs.setdefault(t["ref"].lower(), []).append(dict(t))
+            row = dict(t)
+            row["title"] = headline(row)  # plain words, never a raw outcome line
+            row.pop("effect")
+            blocked_refs.setdefault(t["ref"].lower(), []).append(row)
     open_deliveries = (
         {
             r["to_role"]
