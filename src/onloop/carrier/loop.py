@@ -136,7 +136,8 @@ class Carrier:
         hook_wait_s: float = HOOK_WAIT_S,
         say: Callable[[str], None] = lambda m: None,
     ):
-        self.led, self.cfg, self.state = ledger, cfg, state_dir
+        # absolute: a run starts in the role's own folder, so a path relative to here would point elsewhere (spike S7)
+        self.led, self.cfg, self.state = ledger, cfg, pathlib.Path(state_dir).resolve()
         self._places: dict[str, dict[str, str | None]] = {}
         self.lock = lock or threading.Lock()
         self.environ = dict(os.environ if environ is None else environ)

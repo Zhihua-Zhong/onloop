@@ -2,6 +2,7 @@
 reports, the driving budget, and onloopd's watchdog that reads the stated reason before it acts."""
 
 import json
+import pathlib
 
 from onloop import agents, derive, home
 from onloop.carrier import loop
@@ -375,3 +376,12 @@ def test_home_and_the_agent_card_say_why_a_role_is_held_and_drop_it_when_it_move
     c.cfg = dataclasses.replace(c.cfg, roles=(dataclasses.replace(c.cfg.roles[0], runs_per_hour=10),))
     c.tick()  # it moves: the run takes the delivery
     assert derive.waits(c.led, c.led.now()) == []
+
+
+def test_the_carriers_settings_file_is_absolute_even_from_a_relative_state_folder(tmp_path, monkeypatch):
+    """Spike S7: a driver given a relative folder passed a relative settings path, which the run, started in the role's
+    own folder, could not find (exit 1 in under a second)."""
+    monkeypatch.chdir(tmp_path)
+    c = h.carrier(tmp_path)
+    rel = loop.Carrier(c.led, c.cfg, pathlib.Path("."))
+    assert rel.settings_file(c.cfg.roles[0]).is_absolute()
