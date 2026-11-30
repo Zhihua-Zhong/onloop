@@ -21,6 +21,8 @@ LAYERS = {
         "localday",
         "plaintext",
         "telemetry",
+        "dpapi",
+        "secure_store",
     },
     1: {
         "ledger",
