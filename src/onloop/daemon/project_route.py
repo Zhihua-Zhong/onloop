@@ -18,6 +18,7 @@ the project's ledger through `target_for`: the hub writes them, and the project'
 from __future__ import annotations
 
 import dataclasses
+import json
 import pathlib
 import threading
 import uuid
@@ -47,6 +48,13 @@ def to_drive(view: dict[str, Any]) -> dict[str, str] | None:
     if not view.get("accepted"):
         return {"words": "Accept the roadmap to start driving", "step": "goal"}
     return None
+
+
+def opener(folder: pathlib.Path) -> None:
+    """Show a folder in the person's file manager (replaced in tests)."""
+    from .. import procs
+
+    procs.reveal(folder)
 
 
 class ProjectsAPI:
@@ -189,6 +197,29 @@ class ProjectsAPI:
     def view(self, _reader: Any, pid: str | None) -> dict[str, Any] | None:
         entry = self._entry(pid) if pid else self._looked_at(None)
         return self._build(entry, ev.now_ts()) if entry else None
+
+    def change(self, pid: str | None, mid: str) -> dict[str, Any] | None:
+        """A closed milestone's files and diff (snapshot.py), read from its own ledger's sent and closed events."""
+        from .. import project_view, snapshot
+        from ..overlay.ledger import Ledger
+
+        entry = self._entry(pid) if pid else self._looked_at(None)
+        if entry is None or not registry.ledger_of(entry).exists():
+            return None
+        led = Ledger(registry.ledger_of(entry), readonly=True)
+        try:
+            evs = [
+                (r["kind"], r["payload"] if isinstance(r["payload"], dict) else json.loads(r["payload"]))
+                for r in led.select(
+                    "SELECT kind, payload FROM events WHERE kind IN ('milestone.sent', 'milestone.closed', "
+                    "'milestone.reopened') AND subject_ref = ? ORDER BY seq",
+                    (f"milestone:{mid}",),
+                )
+            ]
+        finally:
+            led.close()
+        t = project_view.trees(evs)
+        return snapshot.change(pathlib.Path(entry["folder"]), *t) if t else None
 
     def overview(self) -> dict[str, Any]:
         """Every driven project in one place (decision 0022): how each is moving, and what needs the person."""
@@ -367,6 +398,14 @@ class ProjectsAPI:
                         "payload": {"by": "ui", "why": "start driving"},
                     }
                 )
+
+    def _do_open_folder(self, body: dict[str, Any]) -> dict[str, Any]:
+        """The project's folder in the file manager: the person asked for that window (Reveal in File Explorer)."""
+        entry, folder = self._project(body)
+        if not folder.is_dir():
+            raise WriteRefused(404, f"the folder is not there any more: {folder}")
+        opener(folder)
+        return {"opened": str(folder)}
 
     def _do_budget(self, body: dict[str, Any]) -> dict[str, Any]:
         """The run cap, from the page (the person confirmed it there): `raise_by` more runs, counted from the same

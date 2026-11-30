@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Check, ChevronDown, ChevronRight, Circle, X } from "lucide-react";
-import type { ChecklistStep, Milestone, ProjectModel } from "@/lib/api";
+import { useQuery } from "@tanstack/react-query";
+import { projectsApi, type ChecklistStep, type EvidenceCheck, type Milestone, type ProjectModel } from "@/lib/api";
 import { href } from "@/lib/route";
 import { cn } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/basics";
@@ -56,6 +57,110 @@ function stateWords(m: Milestone, driven: boolean | undefined): string {
   }
 }
 
+const STATUS: Record<EvidenceCheck["status"], { word: string; cls: string }> = {
+  True: { word: "passes", cls: "text-done" },
+  False: { word: "fails", cls: "text-danger" },
+  Unknown: { word: "could not run", cls: "text-danger" },
+};
+
+/** What a closed milestone produced: its files changed from its send to its close, and the diff on demand (a pull
+ * request's "Files changed"). The roles have no shell, so nothing is committed: this is the change itself. */
+function Change({ pid, m }: { pid: string; m: Milestone }) {
+  const [open, setOpen] = useState(false);
+  const q = useQuery({ queryKey: ["change", pid, m.id], queryFn: () => projectsApi.change(pid, m.id), enabled: open, staleTime: Infinity });
+  const files = m.change?.files ?? [];
+  if (!m.change) return null;
+  return (
+    <div className="ml-5 mt-1 text-xs" data-testid="change">
+      <span className="text-muted">
+        {files.length === 0 ? "no file changed" : `${files.length} file${files.length === 1 ? "" : "s"} changed`}
+      </span>
+      {files.length > 0 && (
+        <>
+          {" · "}
+          <button type="button" className="underline underline-offset-2 hover:text-fg" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="change-toggle">
+            {open ? "Hide the change" : "Show the change"}
+          </button>
+        </>
+      )}
+      {open && (
+        <div className="mt-2 rounded-md border border-line" data-testid="change-diff">
+          <ul className="border-b border-line px-3 py-2">
+            {files.map((f) => (
+              <li key={f.path} className="font-mono">
+                <span className={cn("inline-block w-16 font-sans", f.status === "added" ? "text-done" : f.status === "deleted" ? "text-danger" : "text-muted")}>{f.status}</span> {f.path}
+              </li>
+            ))}
+          </ul>
+          {q.isLoading ? (
+            <p className="px-3 py-2 text-muted">Reading the change…</p>
+          ) : q.data ? (
+            <pre className="max-h-[480px] overflow-auto px-3 py-2 font-mono leading-5">
+              {q.data.diff.split("\n").map((line, i) => (
+                <span key={i} className={cn("block", line.startsWith("+") && !line.startsWith("+++") ? "text-done" : line.startsWith("-") && !line.startsWith("---") ? "text-danger" : line.startsWith("@@") ? "text-muted" : "")}>
+                  {line || " "}
+                </span>
+              ))}
+              {q.data.truncated && <span className="block text-muted">… the rest is in the folder</span>}
+            </pre>
+          ) : (
+            <p className="px-3 py-2 text-danger">The change could not be read.</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** What "closed on evidence" rests on: each check as onloop last ran it (a CI's checks tab per commit). */
+function Evidence({ m }: { m: Milestone }) {
+  const ev = m.evidence;
+  if (!ev) {
+    return (
+      <p className="ml-5 mt-2 text-xs text-muted" data-testid="evidence">
+        Not checked yet: onloop runs these checks itself once {m.owner ?? "its owner"} hands the milestone over.
+        <span className="mt-1 block">{m.exit.map((e) => `${e.kind}: ${e.value}`).join(" · ")}</span>
+      </p>
+    );
+  }
+  const when = (ts: string) => new Date(ts).toLocaleString(undefined, { hour12: false, weekday: "short", hour: "2-digit", minute: "2-digit" });
+  return (
+    <ul className="ml-5 mt-2 space-y-2 rounded-md border border-line p-3 text-xs" data-testid="evidence">
+      {ev.checks.map((c, i) => {
+        const [kind, ...rest] = c.criterion.split(": ");
+        const what = rest.join(": ");
+        // a review not given yet is not a failure: it is still to come
+        const st = c.reason === "NoApproval" ? { word: "not yet", cls: "text-muted" } : STATUS[c.status];
+        return (
+          <li key={i} data-testid="evidence-check" data-status={c.status}>
+            <div className="flex flex-wrap items-baseline gap-x-2">
+              <span className={cn("font-medium", st.cls)}>{st.word}</span>
+              <span>{kind === "tests" || kind === "check" ? "runs" : kind === "file" ? "file" : "review by"}</span>
+              <code className="font-mono">{what}</code>
+              <span className="text-muted">· {when(c.at)}</span>
+            </div>
+            {kind === "review" ? (
+              <div className="text-muted">
+                {c.message}
+                {c.turn && (
+                  <>
+                    {" · "}
+                    <a href={href("conversation", { role: what })} className="underline underline-offset-2 hover:text-fg">
+                      {what}'s turns
+                    </a>
+                  </>
+                )}
+              </div>
+            ) : (
+              c.message && <pre className="mt-0.5 whitespace-pre-wrap break-words font-mono text-muted">{c.message.replace(/ \| /g, "\n")}</pre>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 const hours = (h: number) => (h < 1 ? `${Math.round(h * 60)} min` : `${Math.round(h * 10) / 10} h`);
 const range = (lo: number, hi: number) => (lo >= 1 ? `${Math.round(lo * 10) / 10}–${hours(hi)}` : `${hours(lo)}–${hours(hi)}`);
 
@@ -63,6 +168,7 @@ export function ProjectCard({ p, named = true }: { p: ProjectModel; named?: bool
   const ms = p.milestones ?? [];
   const prog = p.progress;
   const way = p.in_the_way ?? [];
+  const [openChecks, setOpenChecks] = useState<string | null>(null);
   return (
     <Card data-testid="project-card" data-driven={p.driven ? "1" : "0"}>
       <CardHeader className="flex-col items-start gap-1">
@@ -126,20 +232,31 @@ export function ProjectCard({ p, named = true }: { p: ProjectModel; named?: bool
         {ms.length > 0 ? (
           <ol className="divide-y divide-line" data-testid="milestones">
             {ms.map((m) => (
-              <li key={m.id} className="flex items-start gap-3 py-2" data-testid="milestone" data-state={m.state}>
-                <span className={cn("mt-1.5 size-2 shrink-0 rounded-full", SEG[m.state])} aria-hidden />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm">
-                    <span className="text-muted num">{m.id}</span> {m.title}
+              <li key={m.id} className="py-2" data-testid="milestone" data-state={m.state}>
+                <div className="flex items-start gap-3">
+                  <span className={cn("mt-1.5 size-2 shrink-0 rounded-full", SEG[m.state])} aria-hidden />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm">
+                      <span className="text-muted num">{m.id}</span> {m.title}
+                    </span>
+                    <span className={cn("block text-xs", m.state === "waits_on_you" ? "font-medium text-state-human" : m.state === "vacuous" ? "text-danger" : "text-muted")}>
+                      {stateWords(m, p.driven)}
+                      {m.owner && m.state !== "in_flight" && m.state !== "closed" ? ` · ${m.owner}` : ""}
+                    </span>
                   </span>
-                  <span className={cn("block text-xs", m.state === "waits_on_you" ? "font-medium text-state-human" : m.state === "vacuous" ? "text-danger" : "text-muted")}>
-                    {stateWords(m, p.driven)}
-                    {m.owner && m.state !== "in_flight" && m.state !== "closed" ? ` · ${m.owner}` : ""}
-                  </span>
-                </span>
-                <Tooltip content={m.exit.map((e) => `${e.kind}: ${e.value}`).join("\n")}>
-                  <span className="shrink-0 text-xs text-muted underline decoration-dotted underline-offset-2">{m.exit.length} check{m.exit.length === 1 ? "" : "s"}</span>
-                </Tooltip>
+                  {/* it looks like a link, so it is one: it opens the evidence (each check as onloop last ran it) */}
+                  <button
+                    type="button"
+                    className="shrink-0 text-xs text-muted underline decoration-dotted underline-offset-2 hover:text-fg"
+                    aria-expanded={openChecks === m.id}
+                    onClick={() => setOpenChecks(openChecks === m.id ? null : m.id)}
+                    data-testid="checks-toggle"
+                  >
+                    {m.exit.length} check{m.exit.length === 1 ? "" : "s"}
+                  </button>
+                </div>
+                {m.state === "closed" && <Change pid={p.id} m={m} />}
+                {openChecks === m.id && <Evidence m={m} />}
               </li>
             ))}
           </ol>

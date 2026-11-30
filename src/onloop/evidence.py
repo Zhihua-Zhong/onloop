@@ -94,8 +94,8 @@ def _run(value: str, root: pathlib.Path) -> tuple[str, str, str]:
         return "Unknown", "Broken", f"{type(e).__name__}: {e}"[:200]
     tail = " | ".join((r.stdout + r.stderr).strip().splitlines()[-3:])[:200]
     took = round(time.monotonic() - t, 1)
-    if r.returncode == 0:
-        return "True", "CommandSucceeded", f"exit 0 in {took} s"
+    if r.returncode == 0:  # its last lines too: the evidence a person opens ("Ran 8 tests | OK")
+        return "True", "CommandSucceeded", f"exit 0 in {took} s" + (f": {tail}" if tail else "")
     return "False", "CommandFailed", f"exit {r.returncode} in {took} s: {tail}"
 
 

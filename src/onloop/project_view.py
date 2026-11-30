@@ -55,6 +55,71 @@ CHECKLIST = [
 ]
 
 
+def run_hint(folder: pathlib.Path, p: Any) -> str | None:
+    """How to run what the project makes, where onloop can tell (Vercel's preview, for a local folder): onloop.yaml's
+    own `run:` first, else what the folder shows (a package.json script, Django's manage.py, a Flask app.py, an
+    index.html). None when it cannot tell: no guess is shown."""
+    given = (getattr(p, "raw", None) or {}).get("run")
+    if isinstance(given, str) and given.strip():
+        return given.strip()
+    pkg = folder / "package.json"
+    if pkg.exists():
+        try:
+            scripts = json.loads(pkg.read_text(encoding="utf-8")).get("scripts") or {}
+        except (OSError, ValueError):
+            scripts = {}
+        for name in ("dev", "start"):
+            if name in scripts:
+                return f"npm run {name}" if name != "start" else "npm start"
+    if (folder / "manage.py").exists():
+        return "python manage.py runserver, then open http://127.0.0.1:8000"  # scan:allow
+    app = folder / "app.py"
+    try:
+        if app.exists() and "Flask" in app.read_text(encoding="utf-8", errors="replace"):
+            return "python app.py, then open http://127.0.0.1:5000"  # scan:allow
+    except OSError:
+        pass
+    if (folder / "index.html").exists():
+        return "open index.html in your browser"
+    return None
+
+
+def trees(evs: list[tuple[str, dict[str, Any]]]) -> tuple[str, str] | None:
+    """The trees a closed milestone's change runs between: its first send since it last closed or reopened, and its
+    last close."""
+    start = end = None
+    for k, e in evs:
+        if k == "milestone.reopened":
+            start = None
+        elif k == "milestone.sent" and start is None:
+            start = e.get("tree")
+        elif k == "milestone.closed":
+            end = e.get("tree")
+    return (start, end) if start and end else None
+
+
+def _change(folder: pathlib.Path, evs: list[tuple[str, dict[str, Any]]]) -> dict[str, Any] | None:
+    from . import snapshot
+
+    t = trees(evs)
+    if t is None:
+        return None
+    c = snapshot.change(folder, *t)
+    return {"files": c["files"]} if c else None
+
+
+def _verdict_turn(ledger: Any, c: dict[str, Any], mid: str) -> str | None:
+    """A review's turn: the reviewer's `done` naming this milestone, for the link to it on the Timeline."""
+    if not c.get("criterion", "").startswith("review: "):
+        return None
+    role = c["criterion"][len("review: ") :]
+    r = ledger.select(
+        "SELECT id FROM turns WHERE role = ? AND outcome = 'done' AND lower(ref) = lower(?) ORDER BY ended_at DESC LIMIT 1",
+        (role, mid),
+    )
+    return r[0]["id"] if r else None
+
+
 def _p(row: dict[str, Any]) -> dict[str, Any]:
     return row["payload"] if isinstance(row["payload"], dict) else json.loads(row["payload"])
 
@@ -168,6 +233,25 @@ def build(ledger: Any, folder: pathlib.Path, now: str, driven: bool = True) -> d
                     {"criterion": c["criterion"], "reason": c["reason"], "message": c["message"]}
                     for c in false
                 ],
+                # what it produced: the files changed from its send to its close (snapshot.py), for "Show the change"
+                "change": _change(folder, evs) if state == "closed" else None,
+                # what onloop last observed, each check as it ran: what "closed on evidence" rests on
+                "evidence": {
+                    "at": observed["at"],
+                    "checks": [
+                        {
+                            "criterion": c["criterion"],
+                            "status": c["status"],
+                            "reason": c["reason"],
+                            "message": c["message"],
+                            "at": c.get("last_observed") or observed["at"],
+                            "turn": _verdict_turn(ledger, c, mid),
+                        }
+                        for c in observed.get("conditions", [])
+                    ],
+                }
+                if observed
+                else None,
                 "decisions": [
                     {"id": t["id"], "title": t["title"], "from": t["author_role"]} for t in waits_on_you
                 ],
@@ -215,6 +299,7 @@ def build(ledger: Any, folder: pathlib.Path, now: str, driven: bool = True) -> d
     return {
         "now": now,
         "folder": str(folder),
+        "run_hint": run_hint(folder, p),
         "name": p.name,
         "goal": p.goal,
         "driven": driven,

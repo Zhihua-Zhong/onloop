@@ -43,6 +43,7 @@ LAYERS = {
         "overlay",
         "disposition",
         "evidence",
+        "snapshot",  # what a milestone produced: git trees, never the branch or the index
         "project",
         "email_signin",  # the email channel: OAuth with PKCE, the code, the gate (decision 0023)
     },

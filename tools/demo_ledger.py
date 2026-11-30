@@ -1265,6 +1265,42 @@ roadmap:
 """
 
 
+def _demo_change(folder: pathlib.Path) -> tuple[str | None, str | None]:
+    """The demo project's folder as a git repository with m1's change in it: a snapshot before and one after."""
+    import shutil
+
+    from onloop import procs, snapshot
+
+    git = shutil.which("git")
+    if not git:
+        return None, None
+    ident = [
+        "-c",
+        "user.name=demo",
+        "-c",
+        "user.email=demo@example.invalid",  # scan:allow - a reserved test domain
+    ]
+    todo = (
+        '"""A tiny to-do list."""\n\n_tasks = []\n\n\ndef add(title):\n    _tasks.append({"title": title})\n'
+    )
+    (folder / "todo.py").write_text(todo, encoding="utf-8", newline="\n")
+    (folder / ".gitignore").write_text(".onloop/\n", encoding="utf-8", newline="\n")
+    for args in (["init", "-q"], ["add", "-A"], [*ident, "commit", "-q", "-m", "the demo to-do module"]):
+        procs.run([git, *args], cwd=folder, capture_output=True)
+    t0 = snapshot.tree(folder)
+    after = todo.replace("def add(title):", "def add(title, due=None):").replace(
+        '{"title": title}', '{"title": title, "due": due}'
+    )
+    (folder / "todo.py").write_text(after, encoding="utf-8", newline="\n")
+    (folder / "test_due.py").write_text(
+        "import unittest\n\nimport todo\n\n\nclass Due(unittest.TestCase):\n    def test_due(self):\n"
+        "        todo.add('x', due='2026-01-01')\n        self.assertEqual(todo._tasks[-1]['due'], '2026-01-01')\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return t0, snapshot.tree(folder)
+
+
 def project(path: pathlib.Path, folder: pathlib.Path, now: str | None = None) -> None:
     """The demo ledger as a driven project's (0.8.0, decision 0022), for the frames and the browser tests: its
     onloop.yaml, the wizard's events (created, the team's sessions, the roadmap accepted) and the loop's (m1 closed on
@@ -1272,6 +1308,7 @@ def project(path: pathlib.Path, folder: pathlib.Path, now: str | None = None) ->
     now = ev.norm_ts(now) if now else ev.now_ts()
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "onloop.yaml").write_text(PROJECT_YAML, encoding="utf-8", newline="\n")
+    t0, t1 = _demo_change(folder)  # m1's change, as snapshots: "Show the change" on the project page
 
     def at(minutes: int) -> str:
         return ev.shift_ts(now, -minutes * 60)
@@ -1324,7 +1361,13 @@ def project(path: pathlib.Path, folder: pathlib.Path, now: str | None = None) ->
             "milestone.sent",
             "carrier",
             "milestone:m1",
-            {"milestone": "m1", "owner": "builder", "generation": "g0", "delivery": "dlv-demo-m1"},
+            {
+                "milestone": "m1",
+                "owner": "builder",
+                "generation": "g0",
+                "delivery": "dlv-demo-m1",
+                "tree": t0,
+            },
             289,
         ),
         (
@@ -1337,13 +1380,24 @@ def project(path: pathlib.Path, folder: pathlib.Path, now: str | None = None) ->
                 "closed": True,
                 "summary": [],
                 "conditions": [
-                    cond("tests: python -m unittest test_due", "True", "CommandSucceeded", "exit 0 in 0.4 s"),
+                    cond(
+                        "tests: python -m unittest test_due",
+                        "True",
+                        "CommandSucceeded",
+                        "exit 0 in 0.4 s: Ran 1 test in 0.001s | OK",
+                    ),
                     cond("review: reviewer", "True", "Approved", "reviewer approved"),
                 ],
             },
             120,
         ),
-        ("milestone.closed", "carrier", "milestone:m1", {"milestone": "m1", "generation": "g1"}, 120),
+        (
+            "milestone.closed",
+            "carrier",
+            "milestone:m1",
+            {"milestone": "m1", "generation": "g1", "tree": t1},
+            120,
+        ),
         (
             "milestone.sent",
             "carrier",

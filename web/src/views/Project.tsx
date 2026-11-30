@@ -58,6 +58,35 @@ export function DriveConfirm({ open, setOpen, name, start, onConfirm }: { open: 
   );
 }
 
+/** Where the product is: its folder, opened in the file manager on the person's click, and how to run it where onloop
+ * can tell (onloop.yaml's `run`, else what the folder shows). No guess is shown. */
+function WhatItMakes({ p }: { p: ProjectModel }) {
+  const [error, setError] = useState<string | null>(null);
+  if (!p.folder) return null;
+  const open = async () => {
+    setError(null);
+    try {
+      await projectPost("open_folder", { id: p.id });
+    } catch (e) {
+      setError(e instanceof Error ? e.message.replace(/^Not taken: /, "") : String(e));
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" data-testid="what-it-makes">
+      <Button size="sm" variant="outline" onClick={open} data-testid="open-folder">
+        Open the folder
+      </Button>
+      <span className="min-w-0 break-all font-mono text-xs text-muted">{p.folder}</span>
+      {p.run_hint && (
+        <span className="w-full text-xs" data-testid="run-hint">
+          <span className="font-medium">Run it:</span> <code className="font-mono">{p.run_hint}</code>
+        </span>
+      )}
+      {error && <span className="w-full text-xs text-danger">{error}</span>}
+    </div>
+  );
+}
+
 export function ProjectView({ id }: { id: string }) {
   const qc = useQueryClient();
   // opening a project's page is looking at it: the switcher, Home, Decisions and Agents follow (one project, one name)
@@ -114,6 +143,7 @@ export function ProjectView({ id }: { id: string }) {
             </p>
           </div>
           {drive.error && <p className="text-sm text-danger" data-testid="drive-error">{drive.error}</p>}
+          <WhatItMakes p={p} />
           <ProjectCard p={p} named={false} />
           {/* a role's wait, except "not driven": the line above says that once */}
           {p.held && p.held.some((h) => h.kind !== "not_driven") && <HeldBack held={p.held.filter((h) => h.kind !== "not_driven")} />}

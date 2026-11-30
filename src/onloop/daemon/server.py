@@ -747,6 +747,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         404, {"error": "no such project: this ledger is not a registered project"}, head_only
                     )
                     return
+            elif url.path == "/api/project/change":
+                # one closed milestone's diff, from its send to its close (snapshot.py): "Show the change"
+                pid = (query.get("id") or [None])[0]
+                mid = (query.get("m") or [None])[0]
+                body = self.server.projects.change(pid, mid) if self.server.projects and mid else None
+                if body is None:
+                    self._send_json(404, {"error": "no change recorded for that milestone"}, head_only)
+                    return
             elif url.path == "/api/secure-store":
                 body = _secure_store(self.server.writer is not None)
             elif url.path == "/api/notify":

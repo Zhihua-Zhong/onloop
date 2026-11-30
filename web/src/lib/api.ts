@@ -456,7 +456,7 @@ export const agentsApi = {
 
 // -- 0.8.0: projects, the wizard and a project's Home (decision 0022; src/onloop/project_view.py) --------------------
 
-export type ProjectAction = "detect" | "create" | "import" | "goal" | "propose" | "roadmap" | "team" | "start" | "stop" | "budget";
+export type ProjectAction = "detect" | "create" | "import" | "goal" | "propose" | "roadmap" | "team" | "start" | "stop" | "budget" | "open_folder";
 export type DriverState = "starting" | "running" | "restarting" | "given_up";
 export interface Driver { state: DriverState; pid: number | null; restarts: number }
 export interface ProjectEntry { id: string; folder: string; name: string; archived: boolean; driven: boolean; here: boolean; driver: Driver | null }
@@ -481,13 +481,17 @@ export interface Milestone extends MilestoneSpec {
   closed_at: string | null;
   false: { criterion: string; reason: string; message: string }[];
   decisions: { id: string; title: string | null; from: string | null }[];
+  evidence?: { at: string; checks: EvidenceCheck[] } | null;
+  change?: { files: { status: "added" | "deleted" | "changed"; path: string }[] } | null;
 }
+export interface EvidenceCheck { criterion: string; status: "True" | "False" | "Unknown"; reason: string; message: string; at: string; turn: string | null }
 export interface ChecklistStep { key: string; title: string; do: string; see: string; alone: string; done_at: string | null; next: boolean }
 export interface ProjectModel {
   id: string;
   here: boolean;
   now?: string;
   folder?: string;
+  run_hint?: string | null;
   name: string;
   goal?: string | null;
   driven?: boolean;
@@ -557,6 +561,7 @@ export const projectsApi = {
   overview: () => get<OverviewModel>("/api/overview"),
   list: () => get<ProjectsModel>("/api/projects"),
   project: (id?: string) => get<ProjectModel>(`/api/project${id ? `?id=${encodeURIComponent(id)}` : ""}`),
+  change: (id: string, m: string) => get<{ files: { status: string; path: string }[]; diff: string; truncated: boolean }>(`/api/project/change?id=${encodeURIComponent(id)}&m=${encodeURIComponent(m)}`),
 };
 
 // The email channel (decision 0023): its state, never a token.

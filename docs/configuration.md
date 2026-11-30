@@ -26,6 +26,7 @@ only by the merge gate, the audit and the GitHub ingest, which still refuse a fi
 | `roadmap` | list | Up to 12 milestones, each `{id, title, exit, depends_on, owner, estimate}`. |
 | `roles.<role>.responsibility` | string | What the role is responsible for, one line. |
 | `roles.<role>.template` | string | `builder`, `reviewer`, `tester` or `writer`: the team template it came from. |
+| `run` | string | Optional: how to run what the project makes, one line ("npm run dev, then open the address it prints"). The project's page shows it as "Run it". Without it, onloop says it only when the folder shows it (a package.json `dev` or `start` script, Django's `manage.py`, a Flask `app.py`, an `index.html`). |
 
 A milestone:
 - `id`: a short lowercase name (`m1`); `title`: a result someone can check, not an activity.

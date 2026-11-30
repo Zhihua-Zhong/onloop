@@ -52,6 +52,8 @@ def validate(raw: Any) -> list[str]:
         problems.append("`name` must be a line of at most 80 characters")
     if raw.get("goal") is not None and not _line(raw["goal"], 300):
         problems.append("`goal` must be one sentence of at most 300 characters")
+    if raw.get("run") is not None and not _line(raw["run"], 200):
+        problems.append("`run` must be one line: how to run what the project makes")
     roles = raw.get("roles") or {}
     if not isinstance(roles, dict):
         problems.append("`roles` must map each role's name to its settings")

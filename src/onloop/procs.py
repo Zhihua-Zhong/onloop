@@ -182,3 +182,12 @@ def kill_tree(proc: subprocess.Popen[Any]) -> str:
         proc.wait(timeout=10)
         how += "; then kill"
     return how
+
+
+def reveal(folder: str | os.PathLike[str]) -> None:
+    """Show a folder in the person's file manager: the one window onloop opens, and only on the person's click
+    ("Open the folder" on a project's page, as an editor's Reveal in File Explorer)."""
+    if sys.platform == "win32":
+        os.startfile(str(folder))  # noqa: S606 - the person's own folder, on their click
+    else:
+        popen(["open" if sys.platform == "darwin" else "xdg-open", str(folder)])

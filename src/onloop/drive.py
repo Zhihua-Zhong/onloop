@@ -28,7 +28,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import evidence
+from . import evidence, snapshot
 from . import project as proj
 from . import roadmap as rm
 
@@ -244,9 +244,13 @@ class Driver:
         # 2-3: observe what was sent, and what is closed (a later change may reopen it)
         for mid in [i for i in rm.order(project.roadmap) if i in sent or i in closed]:
             status = self._observe(ms[mid], gen, st["turn_seq"], project.checks)
+            # what it produced: the files as they close (outside the ledger's lock: git may take a moment)
+            trees = {mid: snapshot.tree(self.folder)} if mid not in closed and status.closed else {}
             with self.lock:
                 if mid not in closed and status.closed:
-                    self.led.append(_event("milestone.closed", mid, {"generation": gen}))
+                    self.led.append(
+                        _event("milestone.closed", mid, {"generation": gen, "tree": trees.get(mid)})
+                    )
                     closed.add(mid)
                     rep.closed.append(mid)
                 elif mid in closed and not _holds(status):
@@ -308,6 +312,9 @@ class Driver:
                 # a hand-off that was dropped goes back to whom it was handed, not to the owner who made it (the dry
                 # run: the builder, sent m1 again, could only say it had handed it over already)
                 to, body = t["owner"], review_message(project, m, t["role"])
+            before = snapshot.tree(
+                self.folder
+            )  # the files as the work starts: its change is measured from here
             with self.lock:
                 from .carrier import deliveries
 
@@ -325,7 +332,11 @@ class Driver:
                 )
                 if did:
                     self.led.append(
-                        _event("milestone.sent", mid, {"owner": to, "generation": gen, "delivery": did})
+                        _event(
+                            "milestone.sent",
+                            mid,
+                            {"owner": to, "generation": gen, "delivery": did, "tree": before},
+                        )
                     )
                     rep.sent.append(mid)
         return rep
