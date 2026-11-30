@@ -182,6 +182,11 @@ def main() -> int:
         projects = project_route.ProjectsAPI(
             path, fixed=False, reg=reg, claude=fake, first_project=as_project
         )
+        # the folder browser shows temporary folders only: never the person's own (the lead's rule)
+        pick = tmp / "pick"
+        for sub in ("work", "work/demo-shop", "notes", ".hidden"):
+            (pick / sub).mkdir(parents=True, exist_ok=True)
+        projects.places = lambda: [{"label": "Demo folders", "path": str(pick)}]
         # the smart layer's recorded texts (no call to the model); ONLOOP_DEMO_TEXTS=off shows the facts-only pages
         if os.environ.get("ONLOOP_DEMO_TEXTS", "on") != "off":
             demo_ledger.texts(path)

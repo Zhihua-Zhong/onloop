@@ -747,6 +747,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         404, {"error": "no such project: this ledger is not a registered project"}, head_only
                     )
                     return
+            elif url.path == "/api/folders":
+                # the New-project wizard's folder browser: folders only, never a file's name
+                if self.server.projects is None or self.server.projects.fixed:
+                    self._send_json(404, {"error": "no folder browser here"}, head_only)
+                    return
+                try:
+                    body = self.server.projects.folders((query.get("path") or [None])[0])
+                except WriteRefused as e:
+                    self._send_json(e.status, {"error": str(e)}, head_only)
+                    return
             elif url.path == "/api/project/change":
                 # one closed milestone's diff, from its send to its close (snapshot.py): "Show the change"
                 pid = (query.get("id") or [None])[0]

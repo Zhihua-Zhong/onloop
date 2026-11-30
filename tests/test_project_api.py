@@ -234,3 +234,32 @@ def test_home_and_agents_read_the_first_project_before_any_is_driven(api, tmp_pa
     ready(api, tmp_path, "a")
     assert registry.driven(api.reg) == []
     assert api.view(None, None)["name"] == "a"
+
+
+def test_the_folder_browser_lists_folders_only_and_makes_a_new_one(api, tmp_path, monkeypatch):
+    """The lead's guided run: typing a path is not acceptable. Temporary folders only: never the person's own."""
+    root = tmp_path / "pick"
+    (root / "work" / "shop").mkdir(parents=True)
+    (root / ".hidden").mkdir()
+    (root / "a-file.txt").write_text("x", encoding="utf-8")
+    monkeypatch.setattr(api, "places", lambda: [{"label": "Demo", "path": str(root)}])
+    top = api.folders(None)
+    assert top["path"] == str(root) and [f["name"] for f in top["folders"]] == [
+        "work"
+    ]  # no file, no hidden folder
+    down = api.folders(str(root / "work"))
+    assert down["parent"] == str(root) and [f["name"] for f in down["folders"]] == ["shop"]
+    made = api.handle(None, "mkdir", {"in": str(root / "work"), "name": "new site"})
+    assert pathlib.Path(made["path"]).is_dir()
+    for bad in (
+        {"in": str(root), "name": "a/b"},
+        {"in": str(root), "name": ".."},
+        {"in": "relative", "name": "x"},
+    ):
+        with pytest.raises(WriteRefused):
+            api.handle(None, "mkdir", bad)
+    with pytest.raises(WriteRefused) as e:
+        api.handle(None, "mkdir", {"in": str(root / "work"), "name": "new site"})
+    assert e.value.status == 409
+    with pytest.raises(WriteRefused):
+        api.folders("not/absolute")

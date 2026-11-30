@@ -1,5 +1,6 @@
 """The team step (0.8.0, decision 0022): roles from templates, one session each, and the config onloopd reads."""
 
+import pytest
 import yaml
 
 from onloop import team, wizard
@@ -67,3 +68,37 @@ def test_a_role_whose_session_failed_is_not_carried(tmp_path):
     }
     cfg = daemon_config.load(folder / ".onloop" / "onloopd.yaml")
     assert [r.name for r in cfg.carrier.roles] == ["builder"]
+
+
+def test_a_role_the_person_defines_is_kept_and_used_like_the_four(tmp_path, monkeypatch):
+    """The lead's guided run: people define their own roles (name, responsibility, temperament, tools, working
+    pattern), kept as a reusable template, as Claude Code's subagents are (.claude/agents/*.md)."""
+    from onloop import team
+
+    monkeypatch.setattr(team, "CUSTOM_DIR", tmp_path / "roles")
+    t = team.save_template(
+        "designer",
+        "turns each milestone's pages into a plain, accessible layout",
+        "calm; one change at a time",
+        ["Read", "Grep", "Glob", "Edit", "Write"],
+        "You are the designer. Before the builder starts a page, write its layout in docs/layout.md, then hand it on.",
+    )
+    assert t["custom"] is True and t["does"] == "writes files" and "Edit" in t["tools"]
+    assert (
+        (tmp_path / "roles" / "designer.md").read_text(encoding="utf-8").startswith("---\nname: designer\n")
+    )
+    all_ = team.templates()
+    assert list(all_)[:4] == ["builder", "reviewer", "tester", "writer"] and "designer" in all_
+    assert (
+        all_["reviewer"]["does"] == "only reads: never edits a file"
+    )  # each default says plainly what it does
+    assert "You are the designer." in team.charter("designer", "designer", "demo")
+    for bad in (
+        ("Designer", "x", "", ["Read"], "p"),  # not a role's name
+        ("builder", "x", "", ["Read"], "p"),  # one of the four
+        ("ux", "x", "", ["Bash"], "p"),  # never a shell
+        ("ux", "", "", ["Read"], "p"),  # no responsibility
+        ("ux", "x", "", ["Read"], ""),  # no working pattern
+    ):
+        with pytest.raises(ValueError):
+            team.save_template(*bad)

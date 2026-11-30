@@ -42,11 +42,13 @@ def test_a_local_project_loads_without_any_github_identity(tmp_path):
 
 
 def test_the_project_keys_are_checked_in_plain_sentences(tmp_path):
-    bad = LOCAL.replace("template: builder", "template: wizard").replace("owner: builder", "owner: ghost")
+    bad = LOCAL.replace("template: builder", "template: Not A Role").replace("owner: builder", "owner: ghost")
     (tmp_path / "onloop.yaml").write_text(bad, encoding="utf-8")
     with pytest.raises(project.ProjectError) as e:
         project.load(tmp_path)
-    assert "role `builder`: `template` must be one of builder, reviewer, tester, writer" in str(e.value)
+    assert "role `builder`: `template` names a role template (builder, reviewer, tester, writer, or your own)" in str(
+        e.value
+    )
     assert "milestone m1: `owner` must name a role of the project" in str(e.value)
     assert project.validate({"goal": "two\nlines"}) == [
         "`goal` must be one sentence of at most 300 characters"

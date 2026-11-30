@@ -69,8 +69,13 @@ def validate(raw: Any) -> list[str]:
             continue
         if spec.get("responsibility") is not None and not _line(spec["responsibility"], 120):
             problems.append(f"role `{name}`: `responsibility` must be a line of at most 120 characters")
-        if spec.get("template") is not None and spec["template"] not in TEMPLATES:
-            problems.append(f"role `{name}`: `template` must be one of {', '.join(TEMPLATES)}")
+        # one of the four, or a role the person defined (team.py keeps those beside the project list)
+        if spec.get("template") is not None and not (
+            isinstance(spec["template"], str) and _ROLE.match(spec["template"])
+        ):
+            problems.append(
+                f"role `{name}`: `template` names a role template ({', '.join(TEMPLATES)}, or your own)"
+            )
     checks = raw.get("checks") or []
     if not isinstance(checks, list) or not all(
         isinstance(c, dict) and c.get("name") and c.get("run") for c in checks

@@ -456,7 +456,7 @@ export const agentsApi = {
 
 // -- 0.8.0: projects, the wizard and a project's Home (decision 0022; src/onloop/project_view.py) --------------------
 
-export type ProjectAction = "detect" | "create" | "import" | "goal" | "propose" | "roadmap" | "team" | "start" | "stop" | "budget" | "open_folder";
+export type ProjectAction = "detect" | "create" | "import" | "goal" | "propose" | "roadmap" | "team" | "start" | "stop" | "budget" | "open_folder" | "mkdir" | "role_template";
 export type DriverState = "starting" | "running" | "restarting" | "given_up";
 export interface Driver { state: DriverState; pid: number | null; restarts: number }
 export interface ProjectEntry { id: string; folder: string; name: string; archived: boolean; driven: boolean; here: boolean; driver: Driver | null }
@@ -467,7 +467,7 @@ export interface ProjectsModel {
   looked_at?: string | null; // the project these pages are about: chosen, else driven, else the first
   fixed: boolean;
   max_driven: number;
-  templates: Record<string, { responsibility: string; temperament: string; tools: string[] }>;
+  templates: Record<string, { responsibility: string; does?: string; pick?: string; temperament: string; tools: string[]; custom?: boolean }>;
   starters: Record<string, string>;
 }
 export type CriterionKind = "tests" | "check" | "review" | "file";
@@ -484,6 +484,7 @@ export interface Milestone extends MilestoneSpec {
   evidence?: { at: string; checks: EvidenceCheck[] } | null;
   change?: { files: { status: "added" | "deleted" | "changed"; path: string }[] } | null;
 }
+export interface FoldersModel { path: string; parent: string | null; folders: { name: string; path: string }[]; more: boolean; places: { label: string; path: string }[] }
 export interface EvidenceCheck { criterion: string; status: "True" | "False" | "Unknown"; reason: string; message: string; at: string; turn: string | null }
 export interface ChecklistStep { key: string; title: string; do: string; see: string; alone: string; done_at: string | null; next: boolean }
 export interface ProjectModel {
@@ -561,6 +562,7 @@ export const projectsApi = {
   overview: () => get<OverviewModel>("/api/overview"),
   list: () => get<ProjectsModel>("/api/projects"),
   project: (id?: string) => get<ProjectModel>(`/api/project${id ? `?id=${encodeURIComponent(id)}` : ""}`),
+  folders: (path?: string) => get<FoldersModel>(`/api/folders${path ? `?path=${encodeURIComponent(path)}` : ""}`),
   change: (id: string, m: string) => get<{ files: { status: string; path: string }[]; diff: string; truncated: boolean }>(`/api/project/change?id=${encodeURIComponent(id)}&m=${encodeURIComponent(m)}`),
 };
 

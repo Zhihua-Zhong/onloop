@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Loader2, Plus, Trash2 } from "lucide-react";
+import { FolderPicker } from "@/components/FolderPicker";
 import { lookAt, projectPost, projectsApi, type Criterion, type CriterionKind, type Found, type MilestoneSpec } from "@/lib/api";
 import { href, setParams } from "@/lib/route";
 import { cn } from "@/lib/utils";
@@ -43,7 +44,7 @@ function Steps({ step }: { step: Step }) {
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <label className="block space-y-1">
-      <span className="text-sm font-medium">{label}</span>
+      <span className="block text-sm font-medium">{label}</span>
       {children}
       {hint && <span className="block text-xs text-muted">{hint}</span>}
     </label>
@@ -131,7 +132,16 @@ function Connect() {
           ))}
         </div>
         <Field label="Folder" hint={mode === "template" ? "A new or empty folder on this computer." : "The folder that holds the project."}>
-          <Input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder={"C:\\work\\demo-todo"} data-testid="folder" />
+          <div className="flex gap-2">
+            <Input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder={mode === "template" ? "choose an empty folder, or make one" : "choose the project's folder"} className="min-w-0 flex-1" data-testid="folder" />
+            <FolderPicker
+              allowNew={mode === "template"}
+              onPick={(p) => {
+                setFolder(p);
+                setFound(null);
+              }}
+            />
+          </div>
         </Field>
         <Field label="Name">
           <Input value={name} onChange={(e) => setName(e.target.value)} data-testid="name" />
@@ -157,6 +167,79 @@ function Connect() {
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+const TOOL_WORDS: Record<string, string> = { Read: "read files", Grep: "search", Glob: "find files", Edit: "edit files", Write: "write new files" };
+
+/** Add a role of your own, kept as a template for this project and the next (as Claude Code's subagents are). */
+function AddRole({ onAdded }: { onAdded: (name: string) => void }) {
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [f, setF] = useState({ name: "", responsibility: "", temperament: "", pattern: "" });
+  const [tools, setTools] = useState<string[]>(["Read", "Grep", "Glob"]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setF({ ...f, [k]: e.target.value });
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await projectPost("role_template", { ...f, tools });
+      await qc.invalidateQueries({ queryKey: ["projects"] });
+      onAdded(f.name.trim());
+      setOpen(false);
+      setF({ name: "", responsibility: "", temperament: "", pattern: "" });
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!open)
+    return (
+      <button type="button" className="flex items-center gap-1 text-sm text-muted hover:text-fg" onClick={() => setOpen(true)} data-testid="add-role">
+        <Plus className="size-4" aria-hidden /> Add a role of your own
+      </button>
+    );
+  return (
+    <div className="space-y-3 rounded-lg border border-line p-3" data-testid="add-role-form">
+      <p className="text-sm font-medium">A role of your own</p>
+      <Field label="Name" hint="lowercase, like designer or data-checker">
+        <Input value={f.name} onChange={set("name")} className="max-w-xs" data-testid="role-name" />
+      </Field>
+      <Field label="What it is responsible for, in one line">
+        <Input value={f.responsibility} onChange={set("responsibility")} data-testid="role-responsibility" />
+      </Field>
+      <Field label="Its temperament" hint="how it works: careful, brief, sceptical…">
+        <Input value={f.temperament} onChange={set("temperament")} data-testid="role-temperament" />
+      </Field>
+      <div className="space-y-1">
+        <span className="text-sm font-medium">What it may do</span>
+        <div className="flex flex-wrap gap-3 text-sm">
+          {Object.entries(TOOL_WORDS).map(([t, words]) => (
+            <label key={t} className="flex items-center gap-1.5">
+              <input type="checkbox" checked={tools.includes(t)} onChange={(e) => setTools(e.target.checked ? [...tools, t] : tools.filter((x) => x !== t))} data-testid={`role-tool-${t}`} />
+              {words}
+            </label>
+          ))}
+        </div>
+        <span className="block text-xs text-muted">Never a shell: onloop runs the checks itself.</span>
+      </div>
+      <Field label="How it works with a milestone" hint="what it does, and to whom it hands the milestone when it is done">
+        <textarea value={f.pattern} onChange={set("pattern")} rows={3} className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm" data-testid="role-pattern" />
+      </Field>
+      {error && <p className="text-sm text-danger" data-testid="role-error">{error}</p>}
+      <div className="flex gap-2">
+        <Button onClick={save} disabled={busy || !f.name.trim() || !f.responsibility.trim() || !f.pattern.trim()} data-testid="role-save">
+          {busy && <Loader2 className="size-4 animate-spin" aria-hidden />}
+          Keep this role
+        </Button>
+        <Button variant="ghost" onClick={() => setOpen(false)}>
+          Cancel
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -196,8 +279,12 @@ function Team({ id }: { id: string }) {
               <label className={cn("flex h-full cursor-pointer gap-3 rounded-lg border p-3", picked[name] ? "border-fg bg-hover/40" : "border-line")} data-testid={`role-${name}`}>
                 <input type="checkbox" className="mt-1" checked={!!picked[name]} onChange={(e) => setPicked((p) => ({ ...p, [name]: e.target.checked }))} disabled={!!result} />
                 <span>
-                  <span className="block text-sm font-medium">{name}</span>
+                  <span className="block text-sm font-medium">
+                    {name}
+                    {t.does && <span className="ml-2 font-normal text-muted" data-testid="role-does">· {t.does}</span>}
+                  </span>
                   <span className="block text-sm">{t.responsibility}</span>
+                  {t.pick && !t.custom && <span className="mt-0.5 block text-xs" data-testid="role-pick">Pick it: {t.pick}</span>}
                   <span className="mt-0.5 block text-xs text-muted">{t.temperament}</span>
                   <span className="mt-0.5 block text-xs text-muted">tools: {t.tools.join(", ")}</span>
                 </span>
@@ -205,6 +292,7 @@ function Team({ id }: { id: string }) {
             </li>
           ))}
         </ul>
+        {!result && <AddRole onAdded={(n) => setPicked((p) => ({ ...p, [n]: true }))} />}
         {result && (
           <ul className="space-y-1 text-sm" data-testid="team-result">
             {Object.entries(result).map(([role, r]) => (

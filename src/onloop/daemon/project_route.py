@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import pathlib
 import threading
 import uuid
@@ -50,6 +51,15 @@ def to_drive(view: dict[str, Any]) -> dict[str, str] | None:
     return None
 
 
+BAD_NAME = ("\\", "/", ":", "*", "?", '"', "<", ">", "|")  # what Windows refuses in a folder's name
+
+
+def _hidden(p: pathlib.Path) -> bool:
+    """A folder Windows marks hidden or system (AppData and its kin): left out of the browser."""
+    attrs = getattr(p.stat(), "st_file_attributes", 0)
+    return bool(attrs & 0x2 or attrs & 0x4)
+
+
 def opener(folder: pathlib.Path) -> None:
     """Show a folder in the person's file manager (replaced in tests)."""
     from .. import procs
@@ -75,6 +85,9 @@ class ProjectsAPI:
         self.claude = claude
         self.reg = reg or registry.path()
         self.supervisor = supervisor
+        team.CUSTOM_DIR = (
+            self.reg.parent / "roles"
+        )  # the roles the person defines, kept beside the project list
         self.hub_port: int | None = None
         self._readers: dict[str, Any] = {}
         self._writers: dict[str, tuple[Any, threading.Lock]] = {}
@@ -165,9 +178,11 @@ class ProjectsAPI:
             "looked_at": looked["id"] if looked else None,
             "fixed": self.fixed,
             "max_driven": registry.MAX_DRIVEN,
-            "templates": {  # the wizard's Team step shows these, word for word (team.py)
-                name: {k: t[k] for k in ("responsibility", "temperament", "tools")}
-                for name, t in team.TEMPLATES.items()
+            "templates": {  # the wizard's Team step shows these, word for word (team.py): the four and the person's own
+                name: {
+                    k: t.get(k) for k in ("responsibility", "does", "pick", "temperament", "tools", "custom")
+                }
+                for name, t in team.templates().items()
             },
             "starters": dict(wizard.TEMPLATES),
         }
@@ -287,6 +302,80 @@ class ProjectsAPI:
         if entry is None:
             raise WriteRefused(404, "no such project")
         return entry, _p(entry)
+
+    # -- the folder browser (the guided run: typing a path is not acceptable) ------------------------------------------
+
+    def places(self) -> list[dict[str, str]]:
+        """Where the folder browser starts: home, Desktop, Documents, the folders of recent projects, and on Windows
+        each drive. Only folders that exist."""
+        home = pathlib.Path.home()
+        out = [("Home", home), ("Desktop", home / "Desktop"), ("Documents", home / "Documents")]
+        for p in registry.read(self.reg).projects[-5:][::-1]:
+            out.append((f"near {p['name']}", pathlib.Path(p["folder"]).parent))
+        if os.name == "nt":
+            out += [(f"{d}:", pathlib.Path(f"{d}:/")) for d in "CDEFGH" if pathlib.Path(f"{d}:/").exists()]
+        seen, places = set(), []
+        for label, path in out:
+            key = str(path).lower()
+            if key not in seen and path.is_dir():
+                seen.add(key)
+                places.append({"label": label, "path": str(path)})
+        return places
+
+    def folders(self, path: str | None) -> dict[str, Any]:
+        """GET /api/folders: a folder's subfolders, for the browser. Folders only, never a file's name; hidden ones
+        (a leading dot, or hidden on Windows) left out."""
+        places = self.places()
+        here = (
+            pathlib.Path(path) if path else pathlib.Path(places[0]["path"] if places else pathlib.Path.home())
+        )
+        if not here.is_absolute() or not here.is_dir():
+            raise WriteRefused(404, "that folder is not there")
+        subs = []
+        try:
+            for c in sorted(here.iterdir(), key=lambda x: x.name.lower()):
+                try:
+                    if c.is_dir() and not c.name.startswith(".") and not _hidden(c):
+                        subs.append({"name": c.name, "path": str(c)})
+                except OSError:
+                    continue
+        except OSError as e:
+            raise WriteRefused(403, f"onloop cannot read that folder ({type(e).__name__})") from e
+        return {
+            "path": str(here),
+            "parent": str(here.parent) if here.parent != here else None,
+            "folders": subs[:500],
+            "more": len(subs) > 500,
+            "places": places,
+        }
+
+    def _do_role_template(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Add a role: the person's own, kept as a template for this project and the next (team.save_template)."""
+        tools = body.get("tools")
+        try:
+            t = team.save_template(
+                str(body.get("name") or "").strip(),
+                str(body.get("responsibility") or ""),
+                str(body.get("temperament") or ""),
+                list(tools) if isinstance(tools, list) else [],
+                str(body.get("pattern") or ""),
+            )
+        except ValueError as e:
+            raise WriteRefused(422, str(e)) from e
+        return {"template": t}
+
+    def _do_mkdir(self, body: dict[str, Any]) -> dict[str, Any]:
+        """New folder, from the browser: one name inside a folder that exists."""
+        parent, name = pathlib.Path(str(body.get("in") or "")), str(body.get("name") or "").strip()
+        if not parent.is_absolute() or not parent.is_dir():
+            raise WriteRefused(404, "the folder to make it in is not there")
+        if not name or name in (".", "..") or any(c in name for c in BAD_NAME) or len(name) > 120:
+            raise WriteRefused(422, "a folder name is one name, with none of " + " ".join(BAD_NAME))
+        new = parent / name
+        if new.exists():
+            raise WriteRefused(409, f"{name} is there already")
+        new.mkdir()
+        return {"path": str(new)}
 
     def _do_detect(self, body: dict[str, Any]) -> dict[str, Any]:
         folder = body.get("folder")

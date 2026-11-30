@@ -18,7 +18,20 @@ test("the wizard: create from the template, pick the team, accept a roadmap, the
 
   await expect(page).toHaveURL(/step=team/);
   await expect(page.getByTestId("role-builder")).toContainText("builds what each milestone asks");
+  // each card says plainly what the role does and when to pick it (the lead's guided run)
+  await expect(page.getByTestId("role-reviewer").getByTestId("role-does")).toHaveText("· only reads: never edits a file");
+  await expect(page.getByTestId("role-tester").getByTestId("role-pick")).toContainText("tests written by someone other than the builder");
+  // a role of your own, kept as a template, picked for this team
+  await page.getByTestId("add-role").click();
+  await page.getByTestId("role-name").fill("designer");
+  await page.getByTestId("role-responsibility").fill("turns each page into a plain, accessible layout");
+  await page.getByTestId("role-temperament").fill("calm; one change at a time");
+  await page.getByTestId("role-pattern").fill("Write the layout in docs/layout.md first, then hand the milestone to the builder.");
+  await page.getByTestId("role-save").click();
+  await expect(page.getByTestId("role-designer")).toContainText("turns each page into a plain, accessible layout");
+  await expect(page.getByTestId("role-designer").locator("input[type=checkbox]")).toBeChecked();
   await page.getByTestId("team-go").click();
+  await expect(page.getByTestId("team-result")).toContainText("designer: session ready");
   await expect(page.getByTestId("team-result")).toContainText("builder: session ready");
   await expect(page.getByTestId("team-result")).toContainText("reviewer: session ready");
   await page.getByTestId("team-next").click();
