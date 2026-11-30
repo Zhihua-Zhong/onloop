@@ -9,7 +9,8 @@ All notable changes to this project are recorded here. The format follows
 ### Added
 
 - A wait is never silent ([decision 0021](docs/decisions/0021-a-wait-is-never-silent.md)): the carrier logs why a
-  role's due work is held back (`role.waiting`), and Home and each agent's card say it, with when it lifts.
+  role's due work is held back (`role.waiting`), and Home and each agent's card say it in plain words, with what
+  you can do and when it lifts.
 - `carrier.budget: drive` (30 runs an hour and 300 a day per role by default) and `carrier.run_cap`, a cost cap that
   stops new runs cleanly and reports them (`carrier.cap_reached`).
 - onloopd's watchdog over its carrier: a grace period, a backoff, at most 3 restarts in 10 minutes, then an alert; and

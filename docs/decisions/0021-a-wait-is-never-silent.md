@@ -24,12 +24,14 @@ liveness from outside. They found that a carrier waiting on its budget looked ex
 
 1. **Every wait has a stated reason, logged.** When a role's due work is held back, the carrier logs `role.waiting`
    with the reason, its kind (`usage_throttle`, `run_cap`, `budget`, `held_elsewhere`, `listing`, `lease`,
-   `not_logged_in`, `not_opted_in`, `other`) and, when known, until when; once per change, and a reason of null when
+   `kill_switch`, `carrier_off`, `carrier_paused`, `not_logged_in`, `not_opted_in`, `role_paused`, `other`) and, when
+   known, until when; once per change, and a reason of null when
    the role moves again. The last one is read back at startup, so a restart logs nothing twice.
 2. **The pages say it.** `derive.waits` gives each role whose last reason stands while a delivery to it is still due.
-   Home shows one line per held role ("builder waits: usage warning, 2 runs an hour until 02:30", in the person's own
-   time) only while something is held; each agent's card shows the same line. The carrier's own words are in the
-   tooltip.
+   Home shows one line per held role, only while something is held: a plain sentence that says what the hold means to
+   the person and what they can do, if anything ("builder waits: your Claude plan is near its limit, 2 runs an hour
+   until 02:30", in the person's own time; "you paused it; `onloop role resume builder` lets it go on"). Each agent's
+   card shows the same line. The carrier's own words are in the tooltip.
 3. **A driving budget.** `carrier.budget: drive` sets each role's default to 30 runs an hour and 300 a day (the
    default stays 4 and 24); a role's own `runs_per_hour` or `runs_per_day` still wins. The per-milestone budget comes
    with the roadmap.

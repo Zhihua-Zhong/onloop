@@ -59,7 +59,7 @@ and the carrier reports the runs by role and status. `onloop carrier status` sho
 
 When a role's due work is held back (its budget, a usage warning, the run cap, its session open elsewhere, Claude not
 signed in), the carrier logs `role.waiting` with the reason and, when known, until when. Home and the role's card say
-it: "builder waits: usage warning, 2 runs an hour until 02:30". onloopd's watchdog reads that reason before it judges
+it in plain words: "builder waits: your Claude plan is near its limit, 2 runs an hour until 02:30". onloopd's watchdog reads that reason before it judges
 anything: a stated wait is not a stall. It restarts a carrier thread that ended (after 30, 60, then 120 s, at most 3
 times in 10 minutes), escalates to you after that or when the carrier is alive but silent for 5 minutes, and flags a
 delivery due with no run and no reason. Only one onloopd runs per ledger: a second one refuses from its first moment.

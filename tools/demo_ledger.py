@@ -1235,8 +1235,9 @@ def texts(path: pathlib.Path, now: str | None = None) -> dict[str, str]:
 
 
 def held(path: pathlib.Path, now: str | None = None) -> None:
-    """A held role, for the 0.8.0 pages' frames and browser tests (decision 0021): a message to the builder is due, and
-    the carrier says why it waits (a usage warning halved its runs, until two hours from now). Off by default, so the
+    """A held role, for the 0.8.0 pages' frames and browser tests (decision 0021): a message to the designer, idle in
+    the demo's story, is due, and the carrier says why it waits (a usage warning halved its runs, until two hours from
+    now). An idle role, so the sidebar, its card and the held line agree. Off by default, so the
     demo's other pages and their counts are unchanged."""
     from onloop.carrier import deliveries
 
@@ -1244,9 +1245,9 @@ def held(path: pathlib.Path, now: str | None = None) -> None:
     with Ledger(path) as led:
         deliveries.create(
             led,
-            role="builder",
+            role="designer",
             kind="message",
-            body="When the save format is settled, add the load path too.",
+            body="When the screens are settled, add the empty states too.",
             retention_s=86400,
             author="human",
             channel="ui",
@@ -1256,13 +1257,13 @@ def held(path: pathlib.Path, now: str | None = None) -> None:
         until = ev.shift_ts(now, 7200)
         led.append(
             {
-                "id": "demo-held-builder",
+                "id": "demo-held-designer",
                 "source": "carrier",
                 "kind": "role.waiting",
-                "subject_ref": "role:builder",
+                "subject_ref": "role:designer",
                 "actor": "carrier",
                 "payload": {
-                    "role": "builder",
+                    "role": "designer",
                     "reason": f"usage warning: runs halved until {until[11:16]} UTC; budget: 2 of 2 runs in the last hour",
                     "kind": "usage_throttle",
                     "until": until,

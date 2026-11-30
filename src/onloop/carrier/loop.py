@@ -87,7 +87,7 @@ def _event(kind: str, subject: str, payload: dict, eid: str | None = None, actor
 
 
 def wait_kind(reason: str | None) -> str | None:
-    """A waiting reason's kind, for the pages and the watchdog (decision 0021): only `stalled` is no stated reason."""
+    """A waiting reason's kind, for the pages and the watchdog (decision 0021). The order matters: the first match wins."""
     if reason is None:
         return None
     for prefix, kind in (
@@ -97,13 +97,19 @@ def wait_kind(reason: str | None) -> str | None:
         ("held_elsewhere", "held_elsewhere"),
         ("the agents listing", "listing"),
         ("the session is leased", "lease"),
+        ("the kill switch", "kill_switch"),
+        ("observe-only: the carrier is not started", "carrier_off"),
+        ("paused: not_logged_in", "not_logged_in"),
+        ("paused:", "carrier_paused"),
     ):
         if reason.startswith(prefix):
             return kind
-    if "logged in" in reason or "auth" in reason:
+    if "logged in" in reason or "auth status" in reason:
         return "not_logged_in"
-    if "observe-only" in reason or "opted" in reason:
+    if "has not opted in" in reason:
         return "not_opted_in"
+    if reason.endswith("is paused by the human"):
+        return "role_paused"
     return "other"
 
 

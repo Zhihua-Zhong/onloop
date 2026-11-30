@@ -117,12 +117,114 @@ def test_the_driving_budget_and_a_roles_own_limit(tmp_path):
     assert h.config(tmp_path).roles[0].runs_per_hour == 4  # the default stays 4 an hour
 
 
-def test_wait_kinds():
+# Each reason the carrier gives (loop.py, guards.py), its kind, and the plain sentence the person reads.
+REASONS = [
+    (
+        "usage warning: runs halved until 02:30 UTC; budget: 2 of 2 runs in the last hour",
+        "usage_throttle",
+        "your Claude plan is near its limit, 2 runs an hour",
+    ),
+    (
+        "run cap: 60 of 60 runs since the carrier was started",
+        "run_cap",
+        "the run cap of 60 runs you set is reached; `onloop carrier start` lets it go on",
+    ),
+    (
+        "budget: 4 of 4 runs in the last hour",
+        "budget",
+        "it has used its 4 runs for this hour; it goes on by itself",
+    ),
+    (
+        "budget: 24 of 24 runs in the last day",
+        "budget",
+        "it has used its 24 runs for today; it goes on by itself",
+    ),
+    (
+        "budget: 7300 s of 7200 s of wall time in the last day",
+        "budget",
+        "it has used its run time for today; it goes on by itself",
+    ),
+    (
+        "budget: the carrier used 15000 s of its 14400 s across roles in the last day",
+        "budget",
+        "the team has used its run time for today; it goes on by itself",
+    ),
+    (
+        "held_elsewhere: the session is open in another process",
+        "held_elsewhere",
+        "its session is open in another window; close it there and it goes on",
+    ),
+    (
+        "the agents listing could not be read (claude agents --json exited 1); nothing is spawned",
+        "listing",
+        "onloop can't see Claude's sessions just now; it tries again by itself",
+    ),
+    ("the session is leased by another carrier", "lease", "another onloop is already delivering to it"),
+    (
+        "the kill switch is on (carrier.off)",
+        "kill_switch",
+        "the stop switch is on; `onloop carrier start` lets it go on",
+    ),
+    (
+        "observe-only: the carrier is not started (`onloop carrier start`)",
+        "carrier_off",
+        "onloop is not sending messages yet; `onloop carrier start` turns it on",
+    ),
+    (
+        "paused: not_logged_in",
+        "not_logged_in",
+        "Claude is signed out on this computer; sign in to Claude Code once and it goes on",
+    ),
+    (
+        "`claude auth status` says the CLI is not logged in; log in with `claude` then `/login`",
+        "not_logged_in",
+        "Claude is signed out on this computer; sign in to Claude Code once and it goes on",
+    ),
+    (
+        "paused: usage_limited",
+        "carrier_paused",
+        "onloop paused sending; `onloop carrier start` lets it go on",
+    ),
+    (
+        "observe-only: builder has not opted in to messages",
+        "not_opted_in",
+        "it has not opted in to messages from onloop",
+    ),
+    (
+        "builder is paused by the human",
+        "role_paused",
+        "you paused it; `onloop role resume builder` lets it go on",
+    ),
+    ("something new", "other", "something new"),
+]
+SYSTEM_WORDS = (
+    "usage warning",
+    "observe-only",
+    "budget:",
+    "lease",
+    "listing",
+    "held_elsewhere",
+    "carrier.off",
+)
+
+
+def test_each_reason_has_its_kind_and_a_plain_sentence():
     assert loop.wait_kind(None) is None
-    assert loop.wait_kind("usage warning: runs halved until 02:30 UTC; budget: ...") == "usage_throttle"
-    assert loop.wait_kind("run cap: 60 of 60 runs since the carrier was started") == "run_cap"
-    assert loop.wait_kind("budget: 4 runs in the last hour") == "budget"
-    assert loop.wait_kind("something new") == "other"
+    for reason, kind, words in REASONS:
+        assert loop.wait_kind(reason) == kind, reason
+        said = derive.held_words(kind, reason, "builder")
+        assert said == words, (reason, said)
+        if kind != "other":
+            assert not any(w in said for w in SYSTEM_WORDS), said
+
+
+def test_the_tooltip_keeps_the_carriers_reason_without_its_utc_clock():
+    assert derive.held_detail(REASONS[0][0]) == (
+        "the Claude plan reported a usage warning, so its runs an hour are halved; budget: 2 of 2 runs in the last hour"
+    )
+    assert (
+        derive.held_detail("budget: 4 of 4 runs in the last hour") == "budget: 4 of 4 runs in the last hour"
+    )
 
 
 # -- the watchdog --------------------------------------------------------------------------------------------------
@@ -256,7 +358,7 @@ def test_home_and_the_agent_card_say_why_a_role_is_held_and_drop_it_when_it_move
     now = c.led.now()
     held = derive.waits(c.led, now)
     assert [(w["role"], w["kind"], w["words"]) for w in held] == [
-        ("builder", "usage_throttle", "usage warning, 1 run an hour")
+        ("builder", "usage_throttle", "your Claude plan is near its limit, 1 run an hour")
     ]
     assert held[0]["until"] and held[0]["due"] == 1
     assert home.build(c.led, now)["held"] == held
@@ -268,25 +370,3 @@ def test_home_and_the_agent_card_say_why_a_role_is_held_and_drop_it_when_it_move
     c.cfg = dataclasses.replace(c.cfg, roles=(dataclasses.replace(c.cfg.roles[0], runs_per_hour=10),))
     c.tick()  # it moves: the run takes the delivery
     assert derive.waits(c.led, c.led.now()) == []
-
-
-def test_held_words():
-    assert (
-        derive.held_words("budget", "budget: 4 of 4 runs in the last hour")
-        == "its budget, 4 of 4 runs in the last hour"
-    )
-    assert derive.held_words("run_cap", "run cap: 60 of 60 runs since the carrier was started").startswith(
-        "the run cap, 60 of 60"
-    )
-    assert (
-        derive.held_words(
-            "usage_throttle",
-            "usage warning: runs halved until 02:30 UTC; budget: 2 of 2 runs in the last hour",
-        )
-        == "usage warning, 2 runs an hour"
-    )
-    assert derive.held_words("other", "something new") == "something new"
-    assert (
-        derive.held_detail("usage warning: runs halved until 02:30 UTC; budget: 2 of 2 runs in the last hour")
-        == "a usage warning halved its runs an hour; budget: 2 of 2 runs in the last hour"
-    )

@@ -2,19 +2,24 @@
 
     python e2e/demo_server.py [PORT]
 
-It builds the demo ledger (tools/demo_ledger.py, generic sample data) as of now in a new directory under web/.demo/
-(gitignored, inside the checkout, so a server that is killed leaves nothing outside it), writes
+It builds the demo ledger (tools/demo_ledger.py, generic sample data) as of now in a new directory of its own under
+web/.demo/ (gitignored, inside the checkout, so a server that is killed leaves nothing outside it). The directory's name
+is unique per start, so a reused pid never collides with a leftover, and it holds a marker with its server's pid and
+start time. It is removed when the server stops; one left by a server that was killed is removed by the next start,
+once its marker shows that server is gone. Only marked directories are ever removed. It writes
 a heartbeat next to it every few seconds as onloopd does, and serves it with the real server (its Host check, its CSP,
 its routes, the message route the compose box posts to) and the built UI (src/onloop/ui). Loopback only. It stops on Ctrl+C or when its parent closes it.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import secrets
 import shutil
 import sys
+import tempfile
 import threading
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -55,10 +60,43 @@ def demo_carrier(tmp: pathlib.Path) -> object:
     return cfg
 
 
+MARKER = "demo-server.json"
+
+
+def sweep(root: pathlib.Path) -> list[str]:
+    """Remove the directories earlier demo servers left when they were killed: only those with a marker, and only once
+    the process the marker names is gone (its pid and start time, so a reused pid is not mistaken for it)."""
+    from onloop.carrier import jobs
+
+    gone = []
+    for d in sorted(root.glob("*/")) if root.exists() else []:
+        try:
+            mark = json.loads((d / MARKER).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue  # no marker: not made by this scheme; left alone
+        if not jobs.alive(mark.get("pid"), mark.get("created")):
+            shutil.rmtree(d, ignore_errors=True)
+            gone.append(d.name)
+    return gone
+
+
+def make_dir(root: pathlib.Path) -> pathlib.Path:
+    from onloop.carrier import jobs
+
+    root.mkdir(parents=True, exist_ok=True)
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix=f"{os.getpid()}-", dir=root))
+    mark = {"pid": os.getpid(), "created": jobs.creation_time(os.getpid())}
+    (tmp / MARKER).write_text(json.dumps(mark), encoding="utf-8")
+    return tmp
+
+
 def main() -> int:
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8792
-    tmp = HERE.parent / ".demo" / str(os.getpid())
-    tmp.mkdir(parents=True)
+    root = HERE.parent / ".demo"
+    swept = sweep(root)
+    if swept:
+        print(f"removed {len(swept)} demo folder(s) left by killed demo servers", flush=True)
+    tmp = make_dir(root)
     try:
         path = tmp / "ledger.db"
         demo_ledger.build(path)

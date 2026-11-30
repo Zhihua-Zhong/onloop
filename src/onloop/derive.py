@@ -1274,28 +1274,48 @@ def map_level(ledger: Any, now: str, path: list[str], stuck: dict[str, int] | No
 
 # -- why a role's due work is held back (0.8.0, decision 0021) -----------------------------------------------------
 
-HELD_WORDS = {
-    "budget": "its budget",
-    "run_cap": "the run cap",
-    "held_elsewhere": "its session is open in another process",
-    "listing": "the agents listing could not be read",
-    "lease": "its session is leased by another carrier",
-    "not_logged_in": "Claude is not signed in",
-}
 _PER_HOUR = re.compile(r"of (\d+) runs in the last hour")
+_PER_DAY = re.compile(r"of (\d+) runs in the last day")
+_CAP = re.compile(r"of (\d+) runs since")
 
 
-def held_words(kind: str | None, reason: str) -> str:
-    """A waiting reason in a few plain words; the time it lifts, when known, is the page's to add in local time."""
+def _runs(n: str) -> str:
+    return f"{n} run{'' if n == '1' else 's'}"
+
+
+def held_words(kind: str | None, reason: str, role: str = "the role") -> str:
+    """A waiting reason as a plain sentence for the person: what it means, and what they can do, if anything. The
+    time it lifts, when known, is the page's to add in local time; the carrier's own words stay in `detail`."""
     if kind == "usage_throttle":
         n = _PER_HOUR.search(reason)
-        if not n:
-            return "usage warning, runs halved"
-        return f"usage warning, {n.group(1)} run{'' if n.group(1) == '1' else 's'} an hour"
-    if kind in ("budget", "run_cap"):
-        detail = reason.split(": ", 1)[1] if ": " in reason else ""
-        return f"{HELD_WORDS[kind]}, {detail}" if detail else HELD_WORDS[kind]
-    return HELD_WORDS.get(kind or "", reason)
+        return (
+            f"your Claude plan is near its limit, {_runs(n.group(1))} an hour"
+            if n
+            else ("your Claude plan is near its limit, so it runs half as often")
+        )
+    if kind == "budget":
+        if (n := _PER_HOUR.search(reason)) is not None:
+            return f"it has used its {_runs(n.group(1))} for this hour; it goes on by itself"
+        if (n := _PER_DAY.search(reason)) is not None:
+            return f"it has used its {_runs(n.group(1))} for today; it goes on by itself"
+        if "across roles" in reason:
+            return "the team has used its run time for today; it goes on by itself"
+        return "it has used its run time for today; it goes on by itself"
+    if kind == "run_cap":
+        n = _CAP.search(reason)
+        cap = f" of {_runs(n.group(1))}" if n else ""
+        return f"the run cap{cap} you set is reached; `onloop carrier start` lets it go on"
+    return {
+        "not_logged_in": "Claude is signed out on this computer; sign in to Claude Code once and it goes on",
+        "listing": "onloop can't see Claude's sessions just now; it tries again by itself",
+        "held_elsewhere": "its session is open in another window; close it there and it goes on",
+        "lease": "another onloop is already delivering to it",
+        "kill_switch": "the stop switch is on; `onloop carrier start` lets it go on",
+        "carrier_off": "onloop is not sending messages yet; `onloop carrier start` turns it on",
+        "carrier_paused": "onloop paused sending; `onloop carrier start` lets it go on",
+        "not_opted_in": "it has not opted in to messages from onloop",
+        "role_paused": f"you paused it; `onloop role resume {role}` lets it go on",
+    }.get(kind or "", reason)
 
 
 _HALVED = re.compile(r"^usage warning: runs halved until \d\d:\d\d UTC; ")
@@ -1305,7 +1325,9 @@ def held_detail(reason: str) -> str:
     """The carrier's reason for the page's tooltip, without a clock time of its own (the page gives `until` in the
     person's time)."""
     if _HALVED.match(reason):
-        return "a usage warning halved its runs an hour; " + _HALVED.sub("", reason)
+        return "the Claude plan reported a usage warning, so its runs an hour are halved; " + _HALVED.sub(
+            "", reason
+        )
     return reason
 
 
@@ -1336,7 +1358,7 @@ def waits(ledger: Any, end: str) -> list[dict[str, Any]]:
                 "role": role,
                 "kind": p.get("kind"),
                 "reason": p["reason"],
-                "words": held_words(p.get("kind"), p["reason"]),
+                "words": held_words(p.get("kind"), p["reason"], role),
                 "detail": held_detail(p["reason"]),
                 "until": p.get("until"),
                 "since": p["since"],
