@@ -154,15 +154,18 @@ def ready(
     closed: set[str],
     blocked: set[str] = frozenset(),
     busy: set[str] = frozenset(),
+    parked: set[str] = frozenset(),
 ) -> list[str]:
     """The milestones that can go out now: not closed, every dependency closed, not waiting on the person (`blocked`),
     and an owner with nothing in flight (`busy`: owners now working). When one line waits on the person, another line's
-    ready milestone is still in this list: principle 1 of the weekend test."""
+    ready milestone is still in this list: principle 1 of the weekend test. A `parked` milestone (sent, and held by
+    its reviewer or still being answered) is not ready and does not hold its owner: the next line's goes (the
+    overnight smoke: a1 waited on an answer and b1, the builder's next, sat with no stated reason)."""
     out = []
     owners: set[str] = set()
     for i in order(milestones):
         m = next(x for x in milestones if x["id"] == i)
-        if i in closed or i in blocked or not set(m.get("depends_on") or []) <= closed:
+        if i in closed or i in blocked or i in parked or not set(m.get("depends_on") or []) <= closed:
             continue
         owner = m.get("owner")
         if owner in busy or owner in owners:

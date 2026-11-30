@@ -79,4 +79,6 @@ def test_ready_work_is_computed_outside_the_agents():
     # one milestone per owner at a time
     two = ms(("a", [], "builder", None), ("b", [], "builder", None))
     assert roadmap.ready(two, closed=set()) == ["a"]
+    # a parked milestone (sent, held by its reviewer or still being answered) does not hold its owner
+    assert roadmap.ready(two, closed=set(), parked={"a"}) == ["b"]
     assert roadmap.ready(DEMO, closed={"m1", "m2", "m3"}) == ["m4"]

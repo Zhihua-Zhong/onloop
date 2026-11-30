@@ -264,7 +264,15 @@ class Driver:
             return rep
         # 4: send what is ready, once per generation
         blocked = {i for i in ms if i.lower() in st["blocked"]}
-        for mid in rm.ready(project.roadmap, closed, blocked, st["busy"]):
+        # parked: a role holds it (in flight), or it went out at this generation and is still being answered; it
+        # does not hold its owner, so the owner's next line goes meanwhile
+        parked = {
+            i
+            for i in ms
+            if i.lower() in st["in_flight"]
+            or (i in sent and sent[i].get("generation") == gen and not _dropped(st["answered"].get(i)))
+        }
+        for mid in rm.ready(project.roadmap, closed, blocked, st["busy"], parked):
             m = ms[mid]
             if mid.lower() in st["in_flight"]:
                 continue  # a role holds it still (the owner, or the reviewer it was handed to)

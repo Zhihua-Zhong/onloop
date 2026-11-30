@@ -38,6 +38,7 @@ from typing import Any
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 from onloop import procs  # noqa: E402
+from onloop.tasks import headline  # noqa: E402
 
 PORT = 8793
 STOP_SEVEN_DAY = 0.95
@@ -237,6 +238,9 @@ def read(ledger: pathlib.Path) -> dict[str, Any]:
             ),
             "waiting": q("SELECT payload, ts_system FROM events WHERE kind = 'role.waiting' ORDER BY seq"),
             "blocked": q("SELECT lower(ref) AS ref FROM human_tasks WHERE resolved_at IS NULL"),
+            "blocked_tasks": q(
+                "SELECT ref, title, effect, opened_at FROM human_tasks WHERE resolved_at IS NULL ORDER BY opened_at"
+            ),
             "faults": q(
                 "SELECT kind, payload, ts_system FROM events WHERE kind LIKE 'watchdog.%' OR kind = 'carrier.cap_reached' ORDER BY seq"
             ),
@@ -438,6 +442,7 @@ def report(base: pathlib.Path) -> None:
     last: dict[str, str] = {}
     for kind, mid, _ in s["milestones"]:
         last[mid] = kind
+    blocked = {r["ref"] for r in s["blocked"]}
     faults: dict[str, dict[str, Any]] = {}
     for r in rows:
         if r["what"].startswith("fault"):
@@ -454,7 +459,15 @@ def report(base: pathlib.Path) -> None:
         ),
         f"- **The plan's seven-day figure, last seen:** {seven_day(s)}",
         "- **Milestones:** "
-        + ", ".join(f"{m['id']} {last.get(m['id'], 'not sent').replace('milestone.', '')}" for m in ROADMAP),
+        + ", ".join(
+            f"{m['id']} "
+            + (
+                "waits on the person"
+                if m["id"] in blocked
+                else last.get(m["id"], "not sent").replace("milestone.", "")
+            )
+            for m in ROADMAP
+        ),
         f"- **Ready work idle with no stated reason:** {len(idle)} time(s)",
         "",
         "| Fault | Injected | Detected after | Recovered after | How | The person acted |",
@@ -468,6 +481,11 @@ def report(base: pathlib.Path) -> None:
             f"| {fid} {inj['kind'] if inj else ''} | {inj['at'] if inj else ''} | "
             f"{(det['t'] - inj['t']) if det and inj else '—'} s | {rec.get('after_s', '—') if rec else 'not recovered'}"
             f"{' s' if rec else ''} | {rec.get('how', '') if rec else ''} | no |"
+        )
+    for t in s["blocked_tasks"]:  # F1: the line that waits on the person, and since when
+        lines.append(
+            f"| F1 blocked | {t['opened_at']} | (a decision for the person) | waits, as it should | "
+            f"{t['ref']}: {headline(t)} | no |"
         )
     lines += ["", "Every stated wait seen:", *[f"- {w}" for w in waits], ""]
     p["report"].write_text("\n".join(lines), encoding="utf-8")

@@ -338,3 +338,32 @@ def test_a_dropped_hand_off_goes_back_to_whom_it_was_handed(tmp_path, monkeypatc
         )
         assert "builder handed milestone m1" in last[0]["body"]
         assert last[0]["to_role"] == "reviewer"
+
+
+def test_a_milestone_waiting_on_an_answer_does_not_hold_its_owners_next_line(tmp_path):
+    """The overnight smoke: a1 went to the builder, whose turn ended with no outcome; for 2.5 minutes b1, the builder's
+    milestone on the other line, sat unsent with no stated reason, because a1 held the builder's one slot."""
+    rm2 = [
+        {
+            "id": "a1",
+            "title": "save to a file",
+            "exit": [{"kind": "tests", "value": f"{PY} -m unittest -q test_a"}],
+            "depends_on": [],
+            "owner": "builder",
+        },
+        {
+            "id": "b1",
+            "title": "due dates",
+            "exit": [{"kind": "tests", "value": f"{PY} -m unittest -q test_b"}],
+            "depends_on": [],
+            "owner": "builder",
+        },
+    ]
+    folder = setup(tmp_path, rm2)
+    with Ledger(folder / ".onloop" / "ledger.db") as led:
+        accept(led)
+        d = drive.Driver(led, folder)
+        assert d.tick().sent == ["a1"]  # one milestone per owner at a time
+        assert d.tick().sent == []  # the builder is working on a1
+        finish_deliveries(led)  # its turn ended, a1 not closed, just answered
+        assert d.tick().sent == ["b1"]  # a1 is parked: the builder takes the other line meanwhile
