@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useInStep } from "@/lib/inStep";
 import { ArrowDown, ArrowUp, ArrowUpRight, Check, ChevronDown, ChevronRight, ExternalLink, Sparkles } from "lucide-react";
-import { homeApi, lookedAt, projectsApi, type HomeDecision, type HomeModel } from "@/lib/api";
+import { homeApi, projectsApi, type HomeDecision, type HomeModel } from "@/lib/api";
 import { duration } from "@/lib/format";
 import { href } from "@/lib/route";
 import { isUrl } from "@/lib/url";
@@ -15,7 +15,8 @@ import { cn } from "@/lib/utils";
 import { Problem } from "@/components/kit";
 import { HeldBack } from "@/components/Held";
 import { Checklist, ProjectCard } from "@/components/Project";
-import { Overview } from "@/components/Overview";
+import { Overview, useOverview } from "@/components/Overview";
+import { useLookedAtId } from "@/lib/looking";
 import { LanesLegend, LanesPicture, RangeTabs } from "@/components/Lanes";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -490,14 +491,24 @@ function ProjectOnHome() {
   const list = useQuery({ queryKey: ["projects"], queryFn: projectsApi.list, refetchInterval: 60_000 });
   const l = list.data;
   // the project these pages look at: this onloopd's own project, or on a hub the one chosen (else the first driven)
-  const id = lookedAt() ?? l?.here ?? undefined;
-  const has = !!l && (!!l.here || (!l.fixed && (l.driven.length > 0 || !!lookedAt())));
+  const chosen = useLookedAtId();
+  const id = chosen ?? l?.here ?? undefined;
+  const has = !!l && (!!l.here || (!l.fixed && (l.driven.length > 0 || !!chosen)));
   const q = useQuery({ queryKey: ["project", id ?? "looked-at"], queryFn: () => projectsApi.project(id), enabled: has, refetchInterval: 15_000 });
+  const ov = useOverview().data;
   if (!has || !q.data) return null;
+  // On a hub with driven projects the overview above already shows this project's progress: one project, one place.
+  // What follows is this project's own week, under its name, so the brief and the numbers say whose they are.
+  const overview = !!ov && !ov.fixed && ov.projects.length > 0;
   return (
     <div className="space-y-5" data-testid="home-project">
-      <ProjectCard p={q.data} />
+      {!overview && <ProjectCard p={q.data} />}
       {q.data.checklist && <Checklist id={q.data.id} steps={q.data.checklist} />}
+      {overview && (
+        <h2 id="week" className="scroll-mt-4 pt-2 text-base font-semibold tracking-tight" data-testid="home-week-of">
+          {q.data.name}, this week
+        </h2>
+      )}
     </div>
   );
 }

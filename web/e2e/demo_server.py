@@ -146,6 +146,7 @@ def main() -> int:
 
             from onloop import budget
 
+            demo_ledger.second_project(tmp / "second")  # set up and started, so driving it means something
             registry.start(reg, second["id"])
             budget.for_registry(reg).warn(time.time() + 3600, by="demo", seven_day=0.87)
         # the wizard never creates a real session or calls the model here: a stand-in claude answers. Without

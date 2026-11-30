@@ -1393,6 +1393,86 @@ def project(path: pathlib.Path, folder: pathlib.Path, now: str | None = None) ->
             )
 
 
+SECOND_YAML = """# onloop.yaml: this project as onloop drives it (decision 0022); onloop's wizard and your own edits alike.
+name: website refresh
+goal: every page of the site uses the new layout, checked on each page
+roles:
+  builder: {responsibility: builds what each milestone asks, with tests, template: builder}
+  reviewer: {responsibility: reviews each change against its milestone, template: reviewer}
+checks:
+  - {name: tests, run: python -m unittest}
+roadmap:
+  - id: m1
+    title: the new layout on the home page
+    exit: [{kind: tests, value: python -m unittest test_layout}, {kind: review, value: reviewer}]
+    depends_on: []
+    owner: builder
+    estimate: {o: 0.5, m: 1, p: 2}
+  - id: m2
+    title: the new layout on every other page
+    exit: [{kind: tests, value: python -m unittest test_pages}, {kind: review, value: reviewer}]
+    depends_on: [m1]
+    owner: builder
+    estimate: {o: 1, m: 2, p: 4}
+"""
+
+
+def second_project(folder: pathlib.Path, now: str | None = None) -> None:
+    """A second driven project for the demo (0.8.0, decision 0022): set up and started, its first milestone with its
+    builder. Generic content only; nothing runs."""
+    now = ev.norm_ts(now) if now else ev.now_ts()
+    (folder / "onloop.yaml").write_text(SECOND_YAML, encoding="utf-8", newline="\n")
+    rows = [
+        (
+            "project.created",
+            "ui",
+            "project",
+            {"name": "website refresh", "how": "template", "template": "demo-todo"},
+        ),
+        (
+            "role.session_created",
+            "carrier",
+            "role:builder",
+            {
+                "role": "builder",
+                "template": "builder",
+                "session_id": "00000000-0000-4000-8000-00000000e001",
+                "s": 4.0,
+            },
+        ),
+        (
+            "role.session_created",
+            "carrier",
+            "role:reviewer",
+            {
+                "role": "reviewer",
+                "template": "reviewer",
+                "session_id": "00000000-0000-4000-8000-00000000e002",
+                "s": 3.9,
+            },
+        ),
+        ("roadmap.accepted", "ui", "project", {"milestones": ["m1", "m2"]}),
+        (
+            "milestone.sent",
+            "carrier",
+            "milestone:m1",
+            {"milestone": "m1", "owner": "builder", "generation": "g0", "delivery": "dlv-demo-w1"},
+        ),
+    ]
+    with Ledger(folder / ".onloop" / "ledger.db") as led:
+        for n, (kind, source, subject, payload) in enumerate(rows):
+            led.append(
+                {
+                    "id": f"demo-second-{n}",
+                    "source": source,
+                    "kind": kind,
+                    "subject_ref": subject,
+                    "actor": "human" if source == "ui" else "onloopd",
+                    "payload": payload,
+                }
+            )
+
+
 def held(path: pathlib.Path, now: str | None = None) -> None:
     """A held role, for the 0.8.0 pages' frames and browser tests (decision 0021): a message to the designer, idle in
     the demo's story, is due, and the carrier says why it waits (a usage warning halved its runs, until two hours from

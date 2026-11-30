@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useState, type ElementType, type ReactNode } from "react";
 import { Activity, Bell, Bot, CalendarClock, ChevronDown, ChevronRight, ChevronsUpDown, Eye, Plus, Home as HomeIcon, Inbox, Map as MapIcon, Menu as MenuIcon, MessagesSquare, Monitor, Moon, ScrollText, Sun, Target, TriangleAlert, History, UserRound } from "lucide-react";
 import { streamLost, streamNews, useLive, type Live } from "@/lib/live";
-import { agentsApi, homeApi, lookedAt, projectsApi, tasksApi, type ProjectEntry } from "@/lib/api";
+import { agentsApi, homeApi, projectsApi, tasksApi, type ProjectEntry, type ProjectsModel } from "@/lib/api";
 import { useRoleColor } from "@/lib/useRoleColor";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useInStep } from "@/lib/inStep";
+import { useLookedAtId } from "@/lib/looking";
 import { useHeartbeat } from "@/lib/heartbeat";
 import { useNowMs } from "@/lib/clock";
 import { beatAtMs, dataAgeS, liveness, type LiveState } from "@/lib/tick";
@@ -310,14 +311,28 @@ function DecisionsBadge() {
 }
 
 // F's "Agents now": every role with its state, one click from its page
+// The project these pages look at (decision 0022): the one chosen (a project's page sets it), else this onloopd's
+// own project, else the first driven one. The switcher and "Agents now" both name it, so they never disagree.
+function useLookedAt(): { project: ProjectEntry | undefined; projects: ProjectsModel | undefined } {
+  const q = useQuery({ queryKey: ["projects"], queryFn: projectsApi.list, refetchInterval: 60_000 });
+  const l = q.data;
+  const chosen = useLookedAtId();
+  const project = l && (l.projects.find((p) => p.id === chosen) ?? l.projects.find((p) => p.here) ?? l.projects.find((p) => p.driven));
+  return { project, projects: l };
+}
+
 function AgentsNow({ onNav }: { onNav?: () => void }) {
   const color = useRoleColor();
   const q = useQuery({ queryKey: ["agents"], queryFn: agentsApi.all, refetchInterval: 30_000 });
+  const { project, projects } = useLookedAt();
   const list = q.data?.agents ?? [];
   if (!list.length) return null;
+  const several = !!projects && projects.projects.length > 1;
   return (
     <div className="mt-auto space-y-0.5 pt-4" data-testid="agents-now">
-      <div className="px-2 pb-1 text-xs text-muted">Agents now</div>
+      <div className="truncate px-2 pb-1 text-xs text-muted" data-testid="agents-now-title">
+        Agents now{several && project ? ` · ${project.name}` : ""}
+      </div>
       {list.map((a) => (
         <a key={a.role} href={href("team", {}, [a.role])} onClick={onNav} className="flex h-7 items-center gap-2 rounded-md px-2 text-sm text-muted hover:bg-hover hover:text-fg">
           <span className="size-2 shrink-0 rounded-full" style={{ background: color(a.role) }} aria-hidden />
@@ -352,11 +367,8 @@ function NavItem({ to, label, icon: Icon, active, testid, onNav, children }: { t
 // be). Choosing one opens its page, read-only; starting or stopping driving is on that page, after a confirm, never
 // from here.
 function ProjectSwitcher({ onNav }: { onNav?: () => void }) {
-  const q = useQuery({ queryKey: ["projects"], queryFn: projectsApi.list, refetchInterval: 60_000 });
-  const l = q.data;
+  const { project: here, projects: l } = useLookedAt();
   if (!l) return null;
-  const chosen = lookedAt();
-  const here = l.projects.find((p) => p.id === chosen) ?? l.projects.find((p) => p.here) ?? l.projects.find((p) => p.driven);
   const status = (p: ProjectEntry) =>
     !p.driven || l.fixed ? "not driven" : p.driver?.state === "given_up" ? "driver stopped" : p.driver?.state === "restarting" ? "restarting" : "driven";
   return (

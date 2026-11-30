@@ -34,6 +34,21 @@ def _p(entry: dict[str, Any]) -> pathlib.Path:
     return pathlib.Path(entry["folder"])
 
 
+def to_drive(view: dict[str, Any]) -> dict[str, str] | None:
+    """What a project still needs before driving it means anything, or None when it can be driven: a goal, a team
+    whose sessions exist, an accepted roadmap, in the wizard's order. {"words", "step"}: the button and where it goes."""
+    if view.get("problem"):
+        return {"words": "Fix onloop.yaml to start driving", "step": "goal"}
+    steps = {s["key"]: s.get("done_at") for s in view.get("checklist") or []}
+    if not view.get("goal"):
+        return {"words": "Set the goal to start driving", "step": "goal"}
+    if not view.get("roles") or not steps.get("team"):
+        return {"words": "Pick the team to start driving", "step": "team"}
+    if not view.get("accepted"):
+        return {"words": "Accept the roadmap to start driving", "step": "goal"}
+    return None
+
+
 class ProjectsAPI:
     def __init__(
         self,
@@ -159,7 +174,7 @@ class ProjectsAPI:
             view = project_view.build(led, _p(entry), now, driven)
         finally:
             led.close()
-        return {**view, **base, "driver": self._driver_state().get(entry["id"])}
+        return {**view, **base, "driver": self._driver_state().get(entry["id"]), "to_drive": to_drive(view)}
 
     def view(self, _reader: Any, pid: str | None) -> dict[str, Any] | None:
         entry = self._entry(pid) if pid else self._looked_at(None)
@@ -167,7 +182,7 @@ class ProjectsAPI:
 
     def overview(self) -> dict[str, Any]:
         """Every driven project in one place (decision 0022): how each is moving, and what needs the person."""
-        from .. import derive
+        from .. import decisions as decisions_mod
         from ..overlay.ledger import Ledger
 
         reg = registry.read(self.reg)
@@ -178,18 +193,31 @@ class ProjectsAPI:
             if entry is None:
                 continue
             v = self._build(entry, now)
-            keys = ("id", "name", "goal", "progress", "held", "in_the_way", "driver", "problem", "accepted")
-            rows.append({k: v.get(k) for k in keys})
+            keys = ("id", "name", "goal", "progress", "held", "driver", "problem", "accepted")
+            row = {k: v.get(k) for k in keys}
+            row["states"] = [
+                m["state"] for m in v.get("milestones") or []
+            ]  # one bar, the project page's meaning
+            mine = []
             path = registry.ledger_of(entry)
             if path.exists():
                 led = Ledger(path, readonly=True)
                 try:
-                    for t in derive.your_tasks(led, now) or []:
-                        decisions.append({**t, "project": entry["id"], "project_name": entry["name"]})
+                    # the Decisions page's own count (its badge), not every open card: one number, one meaning
+                    mine = [
+                        {**t, "project": entry["id"], "project_name": entry["name"]}
+                        for t in decisions_mod.open_decisions(led, now)[0]
+                    ]
                 finally:
                     led.close()
-        # every project's decisions in one order: the longest waiting first
+            # what needs the person here, counted: the decisions themselves are listed once, on the project's pages
+            row["waiting_on_you"] = len(mine)
+            row["oldest_s"] = max((t.get("age_s") or 0 for t in mine), default=None)
+            rows.append(row)
+            decisions += mine
+        # every project's decisions in one order, the longest waiting first; the rows follow the same order
         decisions.sort(key=lambda t: -(t.get("age_s") or 0))
+        rows.sort(key=lambda r: -(r["oldest_s"] or -1))
         st = budget.for_registry(self.reg).state()
         return {
             "now": now,
@@ -320,6 +348,10 @@ class ProjectsAPI:
                 409, "this onloopd runs one ledger it was given (--ledger): it does not drive other projects"
             )
         entry, _ = self._project(body)
+        if start:
+            missing = self._build(entry, ev.now_ts()).get("to_drive")
+            if missing:  # driving a project with no goal, team or roadmap would mean nothing, and overstate
+                raise WriteRefused(409, missing["words"])
         (registry.start if start else registry.stop)(self.reg, entry["id"])
         if self.supervisor is not None:  # now, not at its next look
             threading.Thread(target=self.supervisor.check, name="onloopd-supervisor-now", daemon=True).start()

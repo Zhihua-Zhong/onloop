@@ -11,16 +11,29 @@ import { Tooltip } from "@/components/ui/tooltip";
 // progress, the few things in the way, then the milestones as the evidence. Colour only for meaning: done, waits on
 // you, a check that fails. Everything here is read from what onloop observed; nothing on this card runs a check.
 
+// One bar, one meaning, wherever a project's progress shows (its page, Home's overview): closed, in progress, not
+// started. Why a milestone in progress is held (a decision, a failing check) is in its words, not in the bar's colour.
 const SEG: Record<Milestone["state"], string> = {
   closed: "bg-done",
   in_flight: "bg-work",
-  checking: "bg-work/50",
-  waits_on_you: "bg-wait",
-  vacuous: "bg-danger/70",
+  checking: "bg-work",
+  waits_on_you: "bg-work",
+  vacuous: "bg-line",
   ready: "bg-line",
   after: "bg-line",
   planned: "bg-line",
 };
+
+export function ProgressBar({ states, className }: { states: Milestone["state"][]; className?: string }) {
+  if (!states.length) return null;
+  return (
+    <div className={cn("flex h-2 gap-0.5", className)} role="img" aria-label={`${states.filter((x) => x === "closed").length} of ${states.length} milestones closed`} data-testid="project-bar">
+      {states.map((x, i) => (
+        <span key={i} className={cn("h-full flex-1 rounded-sm", SEG[x])} data-state={x} />
+      ))}
+    </div>
+  );
+}
 
 function stateWords(m: Milestone, driven: boolean | undefined): string {
   switch (m.state) {
@@ -46,7 +59,7 @@ function stateWords(m: Milestone, driven: boolean | undefined): string {
 const hours = (h: number) => (h < 1 ? `${Math.round(h * 60)} min` : `${Math.round(h * 10) / 10} h`);
 const range = (lo: number, hi: number) => (lo >= 1 ? `${Math.round(lo * 10) / 10}–${hours(hi)}` : `${hours(lo)}–${hours(hi)}`);
 
-export function ProjectCard({ p, onStart, full }: { p: ProjectModel; onStart?: () => void; full?: boolean }) {
+export function ProjectCard({ p, named = true }: { p: ProjectModel; named?: boolean }) {
   const ms = p.milestones ?? [];
   const prog = p.progress;
   const way = p.in_the_way ?? [];
@@ -54,7 +67,7 @@ export function ProjectCard({ p, onStart, full }: { p: ProjectModel; onStart?: (
     <Card data-testid="project-card" data-driven={p.driven ? "1" : "0"}>
       <CardHeader className="flex-col items-start gap-1">
         <div className="flex w-full flex-wrap items-baseline justify-between gap-2">
-          <CardTitle data-testid="project-name">{p.name}</CardTitle>
+          {named ? <CardTitle data-testid="project-name">{p.name}</CardTitle> : <CardTitle>Toward its goal</CardTitle>}
           {prog && prog.total > 0 && (
             <span className="text-sm text-muted num" data-testid="project-progress">
               {prog.closed} of {prog.total} milestones closed
@@ -75,17 +88,6 @@ export function ProjectCard({ p, onStart, full }: { p: ProjectModel; onStart?: (
         )}
       </CardHeader>
       <CardContent className="space-y-4">
-        {p.driven === false && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-hover/40 px-3 py-2 text-sm" data-testid="not-driven">
-            <span>Not driven: its work waits until you start driving it.</span>
-            {onStart && !full && (
-              <Button size="sm" variant="outline" onClick={onStart} data-testid="start-driving">
-                Start driving
-              </Button>
-            )}
-            {onStart && full && <span className="text-muted">3 projects are driven already: stop one first.</span>}
-          </div>
-        )}
         {p.driven && p.driver && p.driver.state !== "running" && (
           <p className={cn("text-sm", p.driver.state === "given_up" ? "text-danger" : "text-muted")} data-testid="driver-state">
             {p.driver.state === "starting"
@@ -101,13 +103,7 @@ export function ProjectCard({ p, onStart, full }: { p: ProjectModel; onStart?: (
             Continue the setup: {(p.roles ?? []).length ? "the goal and roadmap" : "the team"}
           </a>
         )}
-        {ms.length > 0 && (
-          <div className="flex h-2 gap-0.5" aria-hidden data-testid="project-bar">
-            {ms.map((m) => (
-              <span key={m.id} className={cn("h-full flex-1 rounded-sm", SEG[m.state])} />
-            ))}
-          </div>
-        )}
+        <ProgressBar states={ms.map((m) => m.state)} />
         {way.length > 0 && (
           <div data-testid="in-the-way">
             <p className="mb-1 text-xs font-medium text-muted">In the way</p>

@@ -49,6 +49,41 @@ def api(tmp_path, monkeypatch):
     )
 
 
+def ready(api, tmp_path, name):
+    """A project that can be driven: a goal, a team whose sessions exist, an accepted roadmap."""
+    pid = api.handle(None, "create", {"folder": str(tmp_path / name), "template": "demo-todo", "name": name})[
+        "project"
+    ]["id"]
+    api.handle(None, "goal", {"id": pid, "goal": "add due dates, with tests"})
+    api.handle(None, "team", {"id": pid, "picks": {"builder": "builder"}})
+    api.handle(None, "roadmap", {"id": pid, "milestones": ROADMAP, "accept": True})
+    return {"id": pid, "name": name}
+
+
+def test_start_driving_waits_until_a_project_can_be_driven_and_says_what_is_missing(api, tmp_path):
+    pid = api.handle(None, "create", {"folder": str(tmp_path / "p"), "template": "demo-todo", "name": "p"})[
+        "project"
+    ]["id"]
+    for words, act in (
+        ("Set the goal to start driving", lambda: api.handle(None, "goal", {"id": pid, "goal": "a goal"})),
+        (
+            "Pick the team to start driving",
+            lambda: api.handle(None, "team", {"id": pid, "picks": {"builder": "builder"}}),
+        ),
+        (
+            "Accept the roadmap to start driving",
+            lambda: api.handle(None, "roadmap", {"id": pid, "milestones": ROADMAP, "accept": True}),
+        ),
+    ):
+        assert api.view(None, pid)["to_drive"]["words"] == words
+        with pytest.raises(WriteRefused) as e:
+            api.handle(None, "start", {"id": pid})
+        assert e.value.status == 409 and str(e.value) == words
+        act()
+    assert api.view(None, pid)["to_drive"] is None
+    assert api.handle(None, "start", {"id": pid})["driven"] == [pid]
+
+
 def test_the_wizard_through_the_api(api, tmp_path):
     folder = tmp_path / "demo"
     found = api.handle(None, "detect", {"folder": str(folder)})
@@ -89,12 +124,8 @@ def test_the_wizard_through_the_api(api, tmp_path):
 
 
 def test_looking_is_read_only_and_driving_is_started_and_stopped(api, tmp_path):
-    a = api.handle(None, "create", {"folder": str(tmp_path / "a"), "template": "demo-todo", "name": "a"})[
-        "project"
-    ]
-    b = api.handle(None, "create", {"folder": str(tmp_path / "b"), "template": "demo-todo", "name": "b"})[
-        "project"
-    ]
+    a = ready(api, tmp_path, "a")
+    b = ready(api, tmp_path, "b")
     assert registry.driven(api.reg) == []
     with Ledger(tmp_path / "b" / ".onloop" / "ledger.db") as led:
         before = led.select("SELECT count(*) AS n FROM events")[0]["n"]
@@ -121,12 +152,8 @@ def test_looking_is_read_only_and_driving_is_started_and_stopped(api, tmp_path):
 
 
 def test_the_pages_read_the_looked_at_project_and_its_writes_go_to_it(api, tmp_path):
-    a = api.handle(None, "create", {"folder": str(tmp_path / "a"), "template": "demo-todo", "name": "a"})[
-        "project"
-    ]
-    b = api.handle(None, "create", {"folder": str(tmp_path / "b"), "template": "demo-todo", "name": "b"})[
-        "project"
-    ]
+    a = ready(api, tmp_path, "a")
+    b = ready(api, tmp_path, "b")
     assert api.reader_for(None) is None  # nothing driven: the hub's own ledger
     api.handle(None, "start", {"id": b["id"]})
     assert api.reader_for(None).health()["path"].endswith(str(pathlib.Path("b", ".onloop", "ledger.db")))
@@ -159,12 +186,8 @@ def test_the_overview_shows_the_plans_own_seven_day_figure(api, tmp_path):
 
 
 def test_a_project_not_driven_says_so_as_a_wait_of_its_own_kind(api, tmp_path):
-    a = api.handle(None, "create", {"folder": str(tmp_path / "a"), "template": "demo-todo", "name": "a"})[
-        "project"
-    ]
-    b = api.handle(None, "create", {"folder": str(tmp_path / "b"), "template": "demo-todo", "name": "b"})[
-        "project"
-    ]
+    a = ready(api, tmp_path, "a")
+    b = ready(api, tmp_path, "b")
     api.handle(None, "start", {"id": a["id"]})
     api.handle(None, "team", {"id": b["id"], "picks": {"builder": "builder"}})
     api.handle(None, "roadmap", {"id": b["id"], "milestones": ROADMAP, "accept": True})

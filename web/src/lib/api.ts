@@ -499,6 +499,7 @@ export interface ProjectModel {
   checklist?: ChecklistStep[];
   held?: Held[];
   driver?: Driver | null;
+  to_drive?: { words: string; step: string } | null;
 }
 export interface Found {
   folder: string;
@@ -523,6 +524,9 @@ export interface OverviewRow {
   driver: Driver | null;
   problem?: string;
   accepted?: boolean;
+  states: MilestoneState[];
+  waiting_on_you: number;
+  oldest_s: number | null;
 }
 export interface OverviewDecision { id: string; title: string | null; author_role: string | null; age_s: number | null; project: string; project_name: string }
 export interface OverviewModel {
@@ -538,7 +542,10 @@ export interface OverviewModel {
 /** The project whose pages this browser looks at (decision 0022): a cookie the hub reads on every request. */
 export function lookAt(id: string | null): void {
   document.cookie = id ? `onloop_project=${encodeURIComponent(id)}; path=/; SameSite=Strict` : "onloop_project=; path=/; max-age=0; SameSite=Strict";
+  window.dispatchEvent(new Event(LOOK_EVENT)); // everything that names the looked-at project re-renders (lib/looking.ts)
 }
+
+export const LOOK_EVENT = "onloop-look";
 
 export function lookedAt(): string | null {
   const m = /(?:^|;\s*)onloop_project=([^;]+)/.exec(document.cookie);

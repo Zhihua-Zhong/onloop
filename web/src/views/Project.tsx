@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { lookAt, projectPost, projectsApi, type ProjectModel } from "@/lib/api";
+import { lookAt, lookedAt, projectPost, projectsApi, type ProjectModel } from "@/lib/api";
 import { href } from "@/lib/route";
+import { cn } from "@/lib/utils";
 import { Problem } from "@/components/kit";
 import { Checklist, ProjectCard } from "@/components/Project";
 import { HeldBack } from "@/components/Held";
@@ -58,12 +59,20 @@ export function DriveConfirm({ open, setOpen, name, start, onConfirm }: { open: 
 }
 
 export function ProjectView({ id }: { id: string }) {
+  const qc = useQueryClient();
+  // opening a project's page is looking at it: the switcher, Home, Decisions and Agents follow (one project, one name)
+  useEffect(() => {
+    if (lookedAt() !== id) {
+      lookAt(id);
+      void qc.invalidateQueries();
+    }
+  }, [id, qc]);
   const q = useQuery({ queryKey: ["project", id], queryFn: () => projectsApi.project(id), refetchInterval: 15_000 });
   const list = useQuery({ queryKey: ["projects"], queryFn: projectsApi.list, refetchInterval: 15_000 });
   const [confirm, setConfirm] = useState<null | "start" | "stop">(null);
   const drive = useDriving();
   const p: ProjectModel | undefined = q.data;
-  const hub = list.data && !list.data.fixed;
+  const hub = !!list.data && !list.data.fixed;
   const full = !!list.data && list.data.driven.length >= list.data.max_driven;
   return (
     <div className="mx-auto w-full max-w-[980px] space-y-5 px-4 py-6 md:px-8" data-testid="view-project">
@@ -73,35 +82,41 @@ export function ProjectView({ id }: { id: string }) {
         <Skeleton className="h-64" />
       ) : (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm text-muted" data-testid="looking">
-              Looking at {p.name}, read-only.
-              {list.data?.fixed ? " This onloopd runs one ledger it was given, so it drives no other project." : ""}
-            </p>
-            {hub && (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  className="text-sm underline underline-offset-2"
-                  onClick={() => {
-                    lookAt(p.id);
-                    window.location.hash = href("now");
-                  }}
-                  data-testid="open-pages"
-                >
-                  Open its pages
-                </button>
-                {p.driven && (
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h1 className="text-xl font-semibold tracking-tight" data-testid="project-state">
+                {p.name}
+                <span className={cn("ml-2 text-base font-normal", p.driven ? "text-done" : "text-muted")}>· {p.driven ? "driven" : "not driven"}</span>
+              </h1>
+              {hub &&
+                (p.driven ? (
                   <Button size="sm" variant="outline" onClick={() => setConfirm("stop")} data-testid="stop-driving">
                     Stop driving
                   </Button>
-                )}
-              </div>
-            )}
+                ) : p.to_drive ? (
+                  <a href={href("new", { id: p.id, step: p.to_drive.step })} className="text-sm font-medium underline underline-offset-2" data-testid="to-drive">
+                    {p.to_drive.words}
+                  </a>
+                ) : full ? (
+                  <span className="text-sm text-muted" data-testid="drive-full">
+                    {list.data?.max_driven} projects are driven already: stop one to start this one
+                  </span>
+                ) : (
+                  <Button size="sm" onClick={() => setConfirm("start")} data-testid="start-driving">
+                    Start driving
+                  </Button>
+                ))}
+            </div>
+            <p className="text-xs text-muted" data-testid="looking">
+              {list.data?.fixed
+                ? "This onloopd runs one ledger it was given: it shows this project, and drives no other."
+                : "Home, Decisions and Agents now show this project; an answer you give there goes to it."}
+            </p>
           </div>
           {drive.error && <p className="text-sm text-danger" data-testid="drive-error">{drive.error}</p>}
-          <ProjectCard p={p} onStart={hub && !p.driven ? () => setConfirm("start") : undefined} full={full} />
-          {p.held && p.held.length > 0 && <HeldBack held={p.held} />}
+          <ProjectCard p={p} named={false} />
+          {/* a role's wait, except "not driven": the line above says that once */}
+          {p.held && p.held.some((h) => h.kind !== "not_driven") && <HeldBack held={p.held.filter((h) => h.kind !== "not_driven")} />}
           {p.checklist && <Checklist id={p.id} steps={p.checklist} />}
           <DriveConfirm open={confirm !== null} setOpen={(o) => !o && setConfirm(null)} name={p.name} start={confirm === "start"} onConfirm={() => drive.act(p.id, confirm === "start")} />
         </>
