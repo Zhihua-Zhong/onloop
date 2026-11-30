@@ -32,6 +32,11 @@ All notable changes to this project are recorded here. The format follows
   in the OS secure store, never in a file, the ledger or a log; nothing is sent to an unverified address. It waits on
   the person's Google client ID (`email:` in onloopd.yaml); the tests use a fake provider.
 
+- `onloop daemon start` runs onloopd under a keeper that starts it again after a crash (after 30 s, 60 s, 120 s; at
+  most 3 times in 10 minutes, then it stops and says so), and `onloop daemon stop` stops both. A failed heartbeat
+  write, or a failed tick, is logged and counted and never ends onloopd; an atomic write retries the replace while
+  another process holds the file open (Windows). Found by the guided run: one PermissionError ended the hub.
+
 - A wait is never silent ([decision 0021](docs/decisions/0021-a-wait-is-never-silent.md)): the carrier logs why a
   role's due work is held back (`role.waiting`), and Home and each agent's card say it in plain words, with what
   you can do and when it lifts.

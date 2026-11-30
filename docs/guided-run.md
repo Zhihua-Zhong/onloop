@@ -30,6 +30,10 @@ Start onloop:
 
 It answers `onloopd started as pid …`. No window opens.
 
+If onloop stops unexpectedly, it starts itself again after 30 seconds (then 60, then 120). After 4 stops in 10
+minutes it stays stopped and says why at the end of `$HOME\onloop-guided\onloopd\onloopd.log`; start it again with
+the same command. It does not start by itself when you sign in to Windows.
+
 ## 2. Make the project
 
 1. Open **http://127.0.0.1:8793** in your browser. Home shows **Start your first project**. <!-- scan:allow -->
@@ -78,6 +82,8 @@ Work then goes on more slowly. Nothing is wrong.
   and waits for you. The project's page lists the checks that still fail.
 - **You want it to stop now.** Click **Stop driving** on the project's page. onloop sends nothing more, and the
   page shows the project as not driven.
+- **The page does not answer.** onloop stopped: the last lines of its log say why. Start it again with the
+  command in step 1.
 
 ## 6. Finish
 

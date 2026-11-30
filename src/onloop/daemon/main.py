@@ -240,7 +240,7 @@ def _read_adapters(ledger: Ledger, cfg: DaemonConfig, now: str) -> list[dict[str
     return [o for o in out if o.get("events")]
 
 
-def _write_heartbeat(cfg: DaemonConfig, port: int, ledger: Ledger, res: TickResult) -> None:
+def _write_heartbeat(cfg: DaemonConfig, port: int, ledger: Ledger, res: TickResult, failed: int = 0) -> None:
     beat = {
         "pid": os.getpid(),
         "port": port,
@@ -250,8 +250,29 @@ def _write_heartbeat(cfg: DaemonConfig, port: int, ledger: Ledger, res: TickResu
         "imported": res.imported,
         "detected": res.detected,
         "errors": res.errors,
+        "heartbeat_failures": failed,
     }
     fsutil.write_atomic(cfg.state_dir / HEARTBEAT_FILE, json.dumps(beat, sort_keys=True) + "\n", newline="\n")
+
+
+class Heartbeats:
+    """The heartbeat file, written each tick. A write that fails (the file held open by a reader, antivirus, the
+    indexer, past fsutil's retries) is logged and counted, never fatal: a missed heartbeat is the watchdog's business
+    (the guided run: one PermissionError here ended the hub). The count goes into the next heartbeat written."""
+
+    def __init__(self, cfg: DaemonConfig, port: int, ledger: Ledger, lock: threading.Lock, say: Any):
+        self.cfg, self.port, self.ledger, self.lock, self.say = cfg, port, ledger, lock, say
+        self.failed = 0
+
+    def write(self, res: TickResult) -> bool:
+        try:
+            with self.lock:
+                _write_heartbeat(self.cfg, self.port, self.ledger, res, failed=self.failed)
+            return True
+        except Exception as e:  # noqa: BLE001 - the heartbeat is a file; its failure is reported, not fatal
+            self.failed += 1
+            self.say(f"onloopd: heartbeat not written ({self.failed} so far): {type(e).__name__}: {e}"[:300])
+            return False
 
 
 def _read_beat(state: pathlib.Path) -> dict[str, Any] | None:
@@ -394,7 +415,15 @@ def _run_locked(
         say(f"onloopd: logged {spooled} hook event(s) spooled while it was away")
     gap = jobs.boot_gap(ledger, _read_beat(state), ledger.now())
     if gap:
-        say(f"onloopd: it was down from {gap['from']} to {gap['to']} ({gap['cause'] or 'cause unknown'})")
+        from . import keeper
+
+        kept = keeper.status(state)
+        cause = gap["cause"] or (
+            f"it ended with exit {kept['last_exit']}, and its keeper started it again"
+            if kept and not kept.get("gave_up") and kept.get("at", "") >= gap["from"]
+            else "cause unknown"
+        )
+        say(f"onloopd: it was down from {gap['from']} to {gap['to']} ({cause})")
     try:
         adapter_set = load_adapters(cfg.watch.adapters)
     except Exception as e:  # noqa: BLE001 - an adapter that does not load stops onloopd before it starts (fail closed)
@@ -536,7 +565,9 @@ def _run_locked(
         say,
     )
     ticks = 0
+    failed_ticks = 0
     last_tick = ledger.now()
+    beats = Heartbeats(cfg, port, ledger, write_lock, say)
     try:
         while not stopping.is_set():
             try:
@@ -562,18 +593,17 @@ def _run_locked(
                         say(f"onloopd: watchdog: {type(e).__name__}: {e}"[:300])
                 for err in res.errors:
                     say(f"onloopd: ingest: {err}")
-                with write_lock:
-                    _write_heartbeat(cfg, port, ledger, res)
+                beats.write(res)
             except sqlitedb.Locked as e:
                 # another process held the ledger's write lock through every attempt: this tick is skipped, not
                 # onloopd (counted in /health's receipts as a failed write). The heartbeat is still written, so a
                 # blocked tick never reads as a dead onloopd.
                 say(f"onloopd: tick skipped: {e}")
-                try:
-                    with write_lock:
-                        _write_heartbeat(cfg, port, ledger, TickResult(errors=[f"tick skipped: {e}"[:300]]))
-                except Exception as e2:  # noqa: BLE001 - the heartbeat is a file; its own failure is reported
-                    say(f"onloopd: heartbeat: {type(e2).__name__}: {e2}"[:300])
+                beats.write(TickResult(errors=[f"tick skipped: {e}"[:300]]))
+            except Exception as e:  # noqa: BLE001 - one failed tick is logged and counted; onloopd goes on
+                failed_ticks += 1
+                say(f"onloopd: tick failed ({failed_ticks} so far): {type(e).__name__}: {e}"[:300])
+                beats.write(TickResult(errors=[f"tick failed: {type(e).__name__}: {e}"[:300]]))
             ticks += 1
             if cfg.max_ticks is not None and ticks >= cfg.max_ticks:
                 break
@@ -689,9 +719,10 @@ def start_detached(
     if starting and procs.pid_alive(starting) and instance.acquire_probe(state):
         return 0, f"onloopd is already starting or stopping as pid {starting}"
     log = state / LOG_FILE
-    # a hub is started with no --ledger: given one, it would run that ledger alone (decision 0022)
+    # a hub is started with no --ledger: given one, it would run that ledger alone (decision 0022). It is started
+    # under its keeper, which starts it again if it ends unexpectedly (keeper.py): nobody else keeps it alive
     where = [] if hub else ["--ledger", str(ledger)]
-    argv = [python, "-m", "onloop", "daemon", "run", *where, *(run_args or [])]
+    argv = [python, "-m", "onloop", "daemon", "keep", *where, *(run_args or [])]
     kw: dict[str, Any] = {
         "stdin": subprocess.DEVNULL,
         "cwd": str(state),
@@ -719,13 +750,26 @@ def request_stop(state_dir: pathlib.Path, *, timeout_s: float = 30.0) -> tuple[i
     """Ask the onloopd whose pid file is in `state_dir` to stop, and wait for that pid to exit.
 
     Returns (exit code, message): 0 stopped cleanly, 1 not running, 3 had to be stopped by its process tree."""
+    from . import keeper
+
+    kept = keeper.stop(state_dir)  # first, so the keeper does not start it again
     pid = _read_pid(state_dir / PID_FILE)
     if not pid or not procs.pid_alive(pid):
+        if kept:
+            kpid = _read_pid(state_dir / keeper.PID_FILE)
+            end = time.monotonic() + timeout_s
+            while kpid and procs.pid_alive(kpid) and time.monotonic() < end:
+                time.sleep(0.2)
+            return 0, "onloopd was waiting to be started again by its keeper; the keeper stopped"
         return 1, f"onloopd is not running (no live pid in {state_dir / PID_FILE})"
     fsutil.write_atomic(state_dir / STOP_FILE, f"{pid}\n", newline="\n")
     end = time.monotonic() + timeout_s
     while time.monotonic() < end:
         if not procs.pid_alive(pid):
+            if kept:  # and its keeper, which ends when onloopd does
+                kpid = _read_pid(state_dir / keeper.PID_FILE)
+                while kpid and procs.pid_alive(kpid) and time.monotonic() < end:
+                    time.sleep(0.2)
             return 0, f"onloopd (pid {pid}) stopped"
         time.sleep(0.2)
     how = _kill_tree(pid)

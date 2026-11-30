@@ -545,6 +545,12 @@ onloopd is meant to run all the time. On Windows, keep it alive with one Task Sc
 triggers, at startup and every minute, and "do not start a new instance" (`IgnoreNew`), so a stopped onloopd is back
 within a minute and a running one is left alone.
 
+`onloop daemon start` alone keeps onloopd alive only while the computer stays on: it runs onloopd under a keeper
+(`onloop daemon keep`) that starts it again after an unexpected exit, after 30 s, then 60 s, then 120 s, at most 3
+times in 10 minutes; then it stops and writes why in onloopd.log and keeper.json. A clean stop, or a refusal because
+another onloopd already holds the ledger, is never restarted. It does not start onloopd at sign-in or after a reboot:
+that is this task's job.
+
 **Register it so that it never reaches your desktop.** Run the task **whether you are logged on or not**: Windows then
 runs it in a session of its own, with no window on your desktop at all, so not even a future regression can pop a window
 up while you type. onloop itself starts every child with no console window (0.6.1); this setting is the second wall.

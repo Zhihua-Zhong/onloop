@@ -1478,7 +1478,7 @@ def cmd_daemon(args) -> int:
     from .daemon import main as daemon
     from .daemon import server as daemon_server
 
-    if args.action not in ("run", "start", "stop", "status", "hook", "drive"):
+    if args.action not in ("run", "start", "stop", "status", "hook", "drive", "keep"):
         _err("onloop: say which daemon action: run, start, stop, status or hook")
         return 2
     if args.action == "hook":
@@ -1498,6 +1498,17 @@ def cmd_daemon(args) -> int:
         return code
     if args.action == "drive":
         return _drive(args, ledger, state)
+    if args.action == "keep":  # what `daemon start` runs: onloopd as its child, started again after a crash
+        from .daemon import keeper
+
+        passed = [] if not _fixed_ledger(args) else ["--ledger", str(ledger)]
+        for flag, value in (("--port", args.port), ("--host", args.host), ("--config", args.config)):
+            if value is not None:
+                passed += [flag, str(value)]
+        passed += ["--tick", str(args.tick)]
+        return keeper.keep(
+            [sys.executable, "-m", "onloop", "daemon", "run", *passed], state, lambda m: print(m, flush=True)
+        )
     if args.action == "run":
         from .daemon import config as daemon_config
 
@@ -2141,6 +2152,7 @@ def build_parser() -> argparse.ArgumentParser:
             "start onloopd in the background, with no console window, and return (its log: onloopd.log)",
         ),
         ("stop", "ask the running onloopd to stop, and wait for its pid to exit"),
+        ("keep", "run onloopd under its keeper, which starts it again after a crash (what `start` runs)"),
         ("status", "print onloopd's last heartbeat and its /health answer"),
         (
             "drive",
@@ -2159,7 +2171,7 @@ def build_parser() -> argparse.ArgumentParser:
                 "--hub-port", type=int, required=True, help="the hub onloopd's port, for the hooks"
             )
             sp.add_argument("--tick", type=float, default=10.0, help="seconds between ticks (default 10)")
-        if action in ("run", "start"):
+        if action in ("run", "start", "keep"):
             sp.add_argument(
                 "--port",
                 type=int,
