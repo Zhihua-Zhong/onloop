@@ -23,6 +23,8 @@ LAYERS = {
         "telemetry",
         "dpapi",
         "secure_store",
+        "roadmap",
+        "yamledit",
     },
     1: {
         "ledger",
@@ -37,6 +39,7 @@ LAYERS = {
         "liveness",
         "overlay",
         "disposition",
+        "evidence",
     },
     2: {
         "intake",
