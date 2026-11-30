@@ -69,6 +69,8 @@ LAYERS = {
         "daemon",
         "carrier",
         "brief",
+        "roadmap_gen",
+        "team",
     },  # brief: the smart layer spawns claude as the carrier does
     4: {"cli", "__main__"},
 }
