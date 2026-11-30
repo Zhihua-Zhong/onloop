@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Loader2, Plus, Trash2 } from "lucide-react";
-import { projectPost, projectsApi, type Criterion, type CriterionKind, type Found, type MilestoneSpec } from "@/lib/api";
+import { lookAt, projectPost, projectsApi, type Criterion, type CriterionKind, type Found, type MilestoneSpec } from "@/lib/api";
 import { href, setParams } from "@/lib/route";
 import { cn } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle, Input } from "@/components/ui/basics";
@@ -92,6 +92,7 @@ function Connect() {
     try {
       const out = await projectPost<{ project: { id: string } }>(mode === "template" ? "create" : "import", mode === "template" ? { folder, template: "demo-todo", name } : { folder, name });
       await qc.invalidateQueries({ queryKey: ["projects"] });
+      lookAt(out.project.id); // the project being set up is the one the switcher names (the guided run's dry run)
       setParams("new", { id: out.project.id, step: "team" });
     } catch (e) {
       setError(errorText(e));
@@ -330,6 +331,11 @@ function Goal({ id }: { id: string }) {
                       ))}
                     </select>
                     <Input value={c.value} onChange={(e) => editCrit(i, k, { value: e.target.value })} className="h-8 min-w-0 flex-1 text-xs" aria-label={`${m.id} check ${k + 1}`} placeholder={c.kind === "tests" ? "python -m unittest" : c.kind === "review" ? "reviewer" : c.kind === "file" ? "a path" : "a check's name"} />
+                    {m.exit.length > 1 && (
+                      <Button variant="ghost" size="icon" className="size-8" onClick={() => edit(i, { exit: m.exit.filter((_, j) => j !== k) })} aria-label={`Remove ${m.id}'s check ${k + 1}`}>
+                        <Trash2 className="size-3.5" aria-hidden />
+                      </Button>
+                    )}
                   </div>
                 ))}
                 <div className="flex flex-wrap items-center gap-3 pl-10 text-xs text-muted">

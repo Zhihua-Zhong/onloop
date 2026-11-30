@@ -38,7 +38,7 @@ function Row({ r, looking, onOpen }: { r: OverviewRow; looking: boolean; onOpen:
               onClick={() => document.getElementById("week")?.scrollIntoView({ block: "start", behavior: "smooth" })}
               data-testid="overview-below"
             >
-              what waits on you here is in its week, below
+              {r.waiting_on_you} wait{r.waiting_on_you === 1 ? "s" : ""} on you · see below
             </button>
           </li>
         )}

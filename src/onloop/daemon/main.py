@@ -507,7 +507,12 @@ def _run_locked(
         dog = watchdog.Watchdog(carrier, write_lock, carrier_thread, say=say)  # starts the thread
     drive_thread = _start_driver(cfg, ledger, write_lock, stopping, say)
     fsutil.write_atomic(pid_path, f"{os.getpid()}\n", newline="\n")
-    say(f"onloopd {__version__}: listening on http://{host}:{port}, ledger {cfg.ledger}, pid {os.getpid()}")
+    if cfg.hub_port is None:
+        say(
+            f"onloopd {__version__}: listening on http://{host}:{port}, ledger {cfg.ledger}, pid {os.getpid()}"
+        )
+    else:  # a driver serves nothing: its line says what it drives, and for which hub
+        say(f"onloopd {__version__}: driving {cfg.ledger} for the hub on port {port}, pid {os.getpid()}")
     from .. import brief
 
     brief.set_denylist(cfg.watch.smart_denylist)  # no prompt that matches it is sent (brief.denylist_hits)
@@ -612,6 +617,7 @@ def _start_driver(
     from .. import drive
 
     driver = drive.Driver(ledger, folder, lock)
+    last_notes: list[list[str]] = [[]]
 
     def loop() -> None:
         while not stopping.is_set():
@@ -623,8 +629,10 @@ def _start_driver(
                     say(f"onloopd: drive: {mid} closed on evidence")
                 for mid in rep.reopened:
                     say(f"onloopd: drive: {mid} reopened")
-                for note in rep.notes:
-                    say(f"onloopd: drive: {note}")
+                if rep.notes != last_notes[0]:  # once per change, not every pass
+                    for note in rep.notes:
+                        say(f"onloopd: drive: {note}")
+                    last_notes[0] = list(rep.notes)
             except Exception as e:  # noqa: BLE001 - the loop must not take onloopd down
                 say(f"onloopd: drive: {type(e).__name__}: {e}"[:300])
             stopping.wait(cfg.tick_s)
@@ -652,6 +660,7 @@ def start_detached(
     timeout_s: float = 20.0,
     popen: Callable[..., Any] | None = None,
     python: str = sys.executable,
+    hub: bool = False,
 ) -> tuple[int, str]:
     """`onloop daemon start`: start `onloop daemon run` in the background and return once it has written its pid file.
 
@@ -668,7 +677,9 @@ def start_detached(
     if starting and procs.pid_alive(starting) and instance.acquire_probe(state):
         return 0, f"onloopd is already starting or stopping as pid {starting}"
     log = state / LOG_FILE
-    argv = [python, "-m", "onloop", "daemon", "run", "--ledger", str(ledger), *(run_args or [])]
+    # a hub is started with no --ledger: given one, it would run that ledger alone (decision 0022)
+    where = [] if hub else ["--ledger", str(ledger)]
+    argv = [python, "-m", "onloop", "daemon", "run", *where, *(run_args or [])]
     kw: dict[str, Any] = {
         "stdin": subprocess.DEVNULL,
         "cwd": str(state),

@@ -20,6 +20,11 @@ All notable changes to this project are recorded here. The format follows
     looking at a project is read-only. An onloopd started with `--ledger` drives only its own ledger, as before;
   - one budget every driven project shares (`budget.db`, `onloop budget`): runs an hour and a day, a run cap, equal
     shares; a usage warning halves every project's rate, and the overview shows the plan's own seven-day figure.
+  - [the guided run](docs/guided-run.md): a one-page start for a first run on the demo project. Its dry run fixed:
+    Start driving now starts the project's carrier; a first start becomes the hub; a milestone whose delivery was
+    cancelled goes out again; a milestone under review is not sent to its owner again; a closed milestone reopens on
+    a failing check, not on an approval later work made older; the proposed roadmap ends each milestone with the
+    reviewer's review when the team has one.
 
 - A wait is never silent ([decision 0021](docs/decisions/0021-a-wait-is-never-silent.md)): the carrier logs why a
   role's due work is held back (`role.waiting`), and Home and each agent's card say it in plain words, with what

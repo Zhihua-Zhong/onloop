@@ -336,6 +336,28 @@ class ProjectsAPI:
         finally:
             led.close()
 
+    def _start_carrier(self, entry: dict[str, Any]) -> None:
+        """Starting to drive a project starts its carrier, as `onloop carrier start` does: the person's explicit act.
+        Without it the roles stay observe-only and the first milestone's delivery is closed unsent (the guided run's
+        dry run found this)."""
+        from ..carrier import guards
+
+        state = registry.ledger_of(entry).parent
+        (state / guards.KILL_FILE).unlink(missing_ok=True)
+        led, lock = self._writer(registry.ledger_of(entry))
+        with lock:
+            for kind in ("carrier.enabled", "carrier.resumed"):
+                led.append(
+                    {
+                        "id": f"ui-{uuid.uuid4().hex}",
+                        "source": "ui",
+                        "kind": kind,
+                        "subject_ref": "carrier",
+                        "actor": "human",
+                        "payload": {"by": "ui", "why": "start driving"},
+                    }
+                )
+
     def _do_start(self, body: dict[str, Any]) -> dict[str, Any]:
         return self._drive(body, start=True)
 
@@ -352,6 +374,7 @@ class ProjectsAPI:
             missing = self._build(entry, ev.now_ts()).get("to_drive")
             if missing:  # driving a project with no goal, team or roadmap would mean nothing, and overstate
                 raise WriteRefused(409, missing["words"])
+            self._start_carrier(entry)
         (registry.start if start else registry.stop)(self.reg, entry["id"])
         if self.supervisor is not None:  # now, not at its next look
             threading.Thread(target=self.supervisor.check, name="onloopd-supervisor-now", daemon=True).start()

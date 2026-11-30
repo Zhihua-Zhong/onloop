@@ -1380,6 +1380,23 @@ def project(path: pathlib.Path, folder: pathlib.Path, now: str | None = None) ->
     ]
     with Ledger(path) as led:
         for n, (kind, source, subject, payload, minutes) in enumerate(rows):
+            if kind == "milestone.observed" and payload["milestone"] == "m1":
+                # the hand-off comes before the close, as in a real run: the builder hands m1 to the reviewer
+                hr.handle(
+                    led,
+                    "stop",
+                    {
+                        "role": "builder",
+                        "payload": {
+                            "session_id": "s-builder-project",
+                            "prompt_id": "pm1",
+                            "hook_event_name": "Stop",
+                            "permission_mode": "default",
+                            "stop_hook_active": False,
+                            "last_assistant_message": "Due dates are in, with their tests.\n\noutcome: handoff owner=reviewer ref=m1",
+                        },
+                    },
+                )
             led.append(
                 {
                     "id": f"demo-project-{n}",

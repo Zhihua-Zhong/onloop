@@ -76,6 +76,16 @@ def message(project: proj.Project, m: dict[str, Any]) -> str:
     return "\n".join(x for x in lines if x)
 
 
+def _holds(status: evidence.Status) -> bool:
+    """A closed milestone stays closed while its evidence holds. Its approval was given for the work it closed on:
+    later work elsewhere in the project ages that approval, but only a failing test, check or file reopens it (the
+    dry run: m2's edits reopened m1)."""
+    return all(
+        c["status"] == "True" or (c["type"] == "ReviewApproved" and c["reason"] == "ApprovalStale")
+        for c in status.conditions
+    )
+
+
 class Driver:
     def __init__(self, ledger: Any, folder: pathlib.Path, lock: threading.Lock | None = None):
         self.led, self.folder, self.lock = ledger, folder, lock or threading.Lock()
@@ -92,6 +102,7 @@ class Driver:
         ):
             last[_p(r)["milestone"]] = r["kind"]
         sent: dict[str, dict[str, Any]] = {}
+        ever: dict[str, int] = {}  # every send of a milestone, for its delivery's own dedupe key
         sends: dict[
             str, int
         ] = {}  # sends since the milestone last closed or reopened: the retry cap counts these
@@ -103,8 +114,15 @@ class Driver:
             if r["kind"] == "milestone.sent":
                 sent[p["milestone"]] = p
                 sends[p["milestone"]] = sends.get(p["milestone"], 0) + 1
+                ever[p["milestone"]] = ever.get(p["milestone"], 0) + 1
             else:
                 sends[p["milestone"]] = 0
+        # a send whose delivery was closed unsent (cancelled) did not reach its owner: it does not count, so the
+        # milestone goes again at this generation (the guided run's dry run: an observe-only carrier)
+        undelivered = {r["id"] for r in led.select("SELECT id FROM deliveries WHERE state = 'cancelled'")}
+        for mid in [m for m, p in sent.items() if p.get("delivery") in undelivered]:
+            del sent[mid]
+            sends[mid] = max(0, sends.get(mid, 1) - 1)
         busy = {
             r["to_role"]
             for r in led.select(
@@ -112,6 +130,15 @@ class Driver:
             )
         }
         busy |= {r["role"] for r in led.select("SELECT DISTINCT role FROM runs WHERE ended_at IS NULL")}
+        # a milestone some role still holds (its send, or a hand-off naming it, not yet answered) is in flight: the
+        # owner's own edits change the generation, and a review under way must not bring a second send (the dry run)
+        in_flight = {
+            (r["item_id"] or "").lower()
+            for r in led.select(
+                f"SELECT DISTINCT item_id FROM deliveries WHERE item_id IS NOT NULL AND state IN ({','.join('?' * len(OPEN))})",
+                OPEN,
+            )
+        }
         blocked = set()
         if led.select("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'human_tasks'"):
             blocked = {
@@ -119,12 +146,16 @@ class Driver:
                 for r in led.select("SELECT ref FROM human_tasks WHERE resolved_at IS NULL")
             }
         turns = led.select("SELECT max(last_seq) AS s FROM turns")
+        cs = led.select("SELECT enabled FROM carrier_state WHERE id = 1")
         return {
+            "carrier_on": bool(cs and cs[0]["enabled"]),
             "accepted": bool(accepted),
             "closed": {m for m, k in last.items() if k == "milestone.closed"},
             "sent": sent,
             "sends": sends,
+            "ever": ever,
             "busy": busy,
+            "in_flight": in_flight,
             "blocked": blocked,
             "turn_seq": int(turns[0]["s"] or 0) if turns else 0,
         }
@@ -166,18 +197,27 @@ class Driver:
                     self.led.append(_event("milestone.closed", mid, {"generation": gen}))
                     closed.add(mid)
                     rep.closed.append(mid)
-                elif mid in closed and not status.closed:
+                elif mid in closed and not _holds(status):
                     false = [c["criterion"] for c in status.false()]
                     self.led.append(_event("milestone.reopened", mid, {"generation": gen, "false": false}))
                     closed.discard(mid)
                     rep.reopened.append(mid)
                 self._log_observed(mid, status)
+        if not st[
+            "carrier_on"
+        ]:  # nothing reaches a role while its carrier is not started: say so, send nothing
+            rep.notes.append(
+                "the carrier is not started: start driving the project (or `onloop carrier start`)"
+            )
+            return rep
         # 4: send what is ready, once per generation
         blocked = {i for i in ms if i.lower() in st["blocked"]}
         for mid in rm.ready(project.roadmap, closed, blocked, st["busy"]):
             m = ms[mid]
             if mid in sent and sent[mid].get("generation") == gen:
                 continue  # sent at this generation already: never twice
+            if mid.lower() in st["in_flight"]:
+                continue  # a role holds it still (the owner, or the reviewer it was handed to)
             if st["sends"].get(mid, 0) >= MAX_SENDS:
                 with self.lock:
                     self._escalate(mid, st["sends"][mid])
@@ -204,8 +244,11 @@ class Driver:
                     kind="message",
                     body=message(project, m),
                     retention_s=RETENTION_S,
-                    dedupe_key=f"milestone:{mid}:{gen}",
+                    # one delivery per send: a resend after a cancelled delivery is a new cause (the loop's own check
+                    # keeps it to once per generation otherwise)
+                    dedupe_key=f"milestone:{mid}:{gen}:{st['ever'].get(mid, 0)}",
                     step=f"milestone:{mid}",
+                    item_id=mid,
                 )
                 if did:
                     self.led.append(

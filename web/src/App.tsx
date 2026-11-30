@@ -454,6 +454,10 @@ export default function App() {
     document.title = `${page.details ? `Details · ${page.label}` : page.label} · onloop`;
   }, [page.label, page.details]);
   useEffect(() => setDrawer(false), [route.view]);
+  // a new page opens at its top, not where the last one was scrolled to (the guided run's dry run)
+  useEffect(() => {
+    document.querySelector("main")?.scrollTo(0, 0);
+  }, [route.view, route.path.join("/")]);
 
   return (
     <TooltipProvider delayDuration={300}>

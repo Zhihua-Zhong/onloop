@@ -645,15 +645,19 @@ def cmd_budget(args) -> int:
 
 
 def _fixed_ledger(args) -> bool:
-    """onloopd runs one ledger it was given (--ledger or $ONLOOP_LEDGER), or one with no registry: no supervisor, no
-    projects driven beside it (decision 0022). Otherwise it is the hub."""
+    """onloopd runs one ledger (decision 0022): one it was given (--ledger or $ONLOOP_LEDGER), or, with no registry
+    yet, an `.onloop/ledger.db` already in this folder (an install from before 0.8.0). Otherwise it is the hub: with a
+    registry, or on a first start where neither exists, so the person's first project can be created and driven."""
     import os
 
     from . import registry
+    from .overlay.ledger import default_path
 
-    return (
-        bool(getattr(args, "ledger", None) or os.environ.get("ONLOOP_LEDGER")) or not registry.path().exists()
-    )
+    if getattr(args, "ledger", None) or os.environ.get("ONLOOP_LEDGER"):
+        return True
+    if registry.path().exists():
+        return False
+    return default_path().exists()
 
 
 def _daemon_ledger(args) -> pathlib.Path:
@@ -1489,7 +1493,7 @@ def cmd_daemon(args) -> int:
             if value is not None:
                 passed += [flag, str(value)]
         passed += ["--tick", str(args.tick)]
-        code, message = daemon.start_detached(ledger, passed)
+        code, message = daemon.start_detached(ledger, passed, hub=not _fixed_ledger(args))
         (_say if code == 0 else _err)(message)
         return code
     if args.action == "drive":

@@ -487,6 +487,30 @@ function HomeLoading() {
 
 // The project this onloopd drives (decision 0022): how far from the goal and what is in the way, above the week. Only
 // when this ledger is a project's; the dogfood's and the demo's Home are as they were.
+// A first start on a hub (decision 0022): no project yet. The first thing to do, said first, with the one button.
+function FirstProject() {
+  const list = useQuery({ queryKey: ["projects"], queryFn: projectsApi.list, refetchInterval: 60_000 });
+  const l = list.data;
+  if (!l || l.fixed || l.projects.length > 0) return null;
+  return (
+    <Card data-testid="first-project">
+      <CardContent className="flex flex-col gap-3 pt-5 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="font-medium">Start your first project</p>
+          <p className="mt-0.5 text-sm text-muted">
+            Pick a folder or start from the demo template, choose a team, and write the goal in one sentence. onloop proposes the milestones and drives them, checking each one itself.
+          </p>
+        </div>
+        <Button asChild>
+          <a href={href("new")} data-testid="first-project-go">
+            New project
+          </a>
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
 function ProjectOnHome() {
   const list = useQuery({ queryKey: ["projects"], queryFn: projectsApi.list, refetchInterval: 60_000 });
   const l = list.data;
@@ -538,6 +562,7 @@ export function HomeView() {
               </p>
             </div>
           </div>
+          <FirstProject />
           <Overview />
           <ProjectOnHome />
           <Brief m={m} t={texts} onDecide={decide} />

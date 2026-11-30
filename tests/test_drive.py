@@ -62,16 +62,35 @@ def setup(tmp_path, rm=None):
     return folder
 
 
-def accept(led):
-    led.append(
-        {
-            "id": f"acc-{uuid.uuid4().hex}",
-            "source": "ui",
-            "kind": "roadmap.accepted",
-            "subject_ref": "project",
-            "payload": {},
-        }
-    )
+def accept(led, carrier=True):
+    """The roadmap accepted, and (as Start driving does) the project's carrier started."""
+    kinds = ["roadmap.accepted"] + (["carrier.enabled", "carrier.resumed"] if carrier else [])
+    for kind in kinds:
+        led.append(
+            {
+                "id": f"{kind}-{uuid.uuid4().hex}",
+                "source": "ui",
+                "kind": kind,
+                "subject_ref": "project" if kind == "roadmap.accepted" else "carrier",
+                "payload": {},
+            }
+        )
+
+
+def test_nothing_is_sent_while_the_projects_carrier_is_not_started(tmp_path):
+    """The guided run's dry run: an observe-only carrier closes a delivery unsent, so the loop sends nothing and says
+    why; once the carrier starts, the milestone goes out at the same generation."""
+    folder = setup(tmp_path)
+    with Ledger(folder / ".onloop" / "ledger.db") as led:
+        accept(led, carrier=False)
+        d = drive.Driver(led, folder)
+        rep = d.tick()
+        assert rep.sent == [] and "the carrier is not started" in rep.notes[0]
+        for kind in ("carrier.enabled", "carrier.resumed"):
+            led.append(
+                {"id": f"{kind}-x", "source": "cli", "kind": kind, "subject_ref": "carrier", "payload": {}}
+            )
+        assert d.tick().sent == ["m1", "m3"]
 
 
 def kinds(led, prefix):
@@ -195,3 +214,65 @@ def test_onloopd_drives_only_a_projects_ledger(tmp_path):
     assert (
         daemon.project_folder(tmp_path / "dogfood" / "ledger.db") is None
     )  # any other ledger: no roadmap driven
+
+
+def test_a_milestone_whose_delivery_was_cancelled_goes_out_again(tmp_path):
+    """The guided run's dry run: an observe-only carrier cancelled m1's delivery; the resend at the same generation
+    was refused by the delivery's dedupe key, and m1 sat unsent."""
+    from onloop.carrier import deliveries as dlv
+
+    folder = setup(tmp_path)
+    with Ledger(folder / ".onloop" / "ledger.db") as led:
+        accept(led)
+        d = drive.Driver(led, folder)
+        assert d.tick().sent == ["m1", "m3"]
+        first = led.select("SELECT id FROM deliveries WHERE to_role = 'builder'")[0]["id"]
+        led.append(dlv._event("delivery.cancelled", "builder", {"id": first, "why": "observe-only"}))
+        assert d.tick().sent == ["m1"]  # sent again: the cancelled one never reached its owner
+        assert len(led.select("SELECT id FROM deliveries WHERE to_role = 'builder'")) == 2
+        assert d.tick().sent == []  # and not a third time
+
+
+def test_a_milestone_under_review_is_not_sent_to_its_owner_again(tmp_path):
+    """The guided run's dry run: the builder handed m1 to the reviewer; its edits had changed the files' generation,
+    and the loop sent m1 to the builder again while the review was under way."""
+    from onloop.carrier import deliveries as dlv
+
+    folder = setup(tmp_path)
+    with Ledger(folder / ".onloop" / "ledger.db") as led:
+        accept(led)
+        d = drive.Driver(led, folder)
+        assert d.tick().sent == ["m1", "m3"]
+        held = led.select("SELECT item_id FROM deliveries WHERE to_role = 'builder'")[0]["item_id"]
+        assert held == "m1"  # the loop's own send names its milestone
+        finish_deliveries(led)  # the builder's turn ended with a hand-off...
+        dlv.create(
+            led,
+            role="reviewer",
+            kind="event",
+            body="review m1",
+            item_id="m1",
+            dedupe_key="handoff:m1",
+            retention_s=60,
+        )
+        (folder / "todo.py").write_text("# the builder's edit\n", encoding="utf-8")  # ...and a new generation
+        assert "m1" not in d.tick().sent  # the reviewer holds it
+        finish_deliveries(led)  # the review ended without closing m1: the loop may send it again
+        assert d.tick().sent == ["m1"]
+
+
+def test_a_closed_milestone_reopens_on_failing_evidence_not_on_an_aged_approval():
+    """The dry run: m2's edits made m1's approval older than the files, and m1 reopened with nothing broken."""
+    from onloop import evidence
+
+    def status(*conds):
+        cs = [{"type": t, "status": s, "reason": r, "criterion": t} for t, s, r in conds]
+        return evidence.Status("m1", "g", all(c["status"] == "True" for c in cs), cs)
+
+    tests_ok = ("TestsPassing", "True", "CommandSucceeded")
+    aged = ("ReviewApproved", "False", "ApprovalStale")
+    assert drive._holds(status(tests_ok, aged))  # later work elsewhere: m1 stays closed
+    assert not drive._holds(
+        status(("TestsPassing", "False", "CommandFailed"), aged)
+    )  # a regression reopens it
+    assert not drive._holds(status(tests_ok, ("ReviewApproved", "False", "NoApproval")))

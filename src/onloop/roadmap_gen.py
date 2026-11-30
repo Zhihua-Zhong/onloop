@@ -26,7 +26,7 @@ from typing import Any
 from . import brief, evidence
 from . import roadmap as rm
 
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2  # 2: a team with a reviewer gets its review on every milestone (the guided run's dry run)
 TIMEOUT_S = 180
 
 PROMPT = """You plan software work for onloop, a tool that runs a small team of AI coding agents while a person decides.
@@ -43,6 +43,8 @@ Rules:
   "check" (a check named in the project's settings: {checks}), "review" (a role that must approve, such as "reviewer"),
   or "file" (a path that must exist). Each milestone needs at least one criterion that is not "file".
 - Prefer criteria that fail before the work and pass after it (a new test file the milestone adds, then the test command).
+- If the team has a role named "reviewer", every milestone's last criterion is {{"kind": "review", "value": "reviewer"}}:
+  the builder hands each change to the reviewer, and the milestone closes only on its approval.
 - Dependencies are milestone ids that must close first. No cycles.
 - Estimates are hours of agent work: optimistic o, most likely m, pessimistic p, with o <= m <= p.
 - Use only the technology the project already uses. Do not invent a stack.

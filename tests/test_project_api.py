@@ -196,3 +196,15 @@ def test_a_project_not_driven_says_so_as_a_wait_of_its_own_kind(api, tmp_path):
     assert [(h["role"], h["kind"]) for h in view["held"]] == [("builder", "not_driven")]
     assert view["held"][0]["words"] == "this project is not driven; its work waits until you drive it again"
     assert [p["id"] for p in registry.driven(api.reg)] == [a["id"]]
+
+
+def test_start_driving_starts_the_projects_carrier(api, tmp_path):
+    """The guided run's dry run: without it, the roles stayed observe-only and the first milestone went nowhere."""
+    a = ready(api, tmp_path, "a")
+    (tmp_path / "a" / ".onloop" / "carrier.off").write_text("stopped", encoding="utf-8")
+    api.handle(None, "start", {"id": a["id"]})
+    with Ledger(tmp_path / "a" / ".onloop" / "ledger.db") as led:
+        assert led.select("SELECT enabled FROM carrier_state WHERE id = 1")[0]["enabled"] == 1
+    assert not (
+        tmp_path / "a" / ".onloop" / "carrier.off"
+    ).exists()  # starting to drive is the person's own act

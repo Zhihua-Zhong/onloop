@@ -123,10 +123,17 @@ def test_onloopd_with_an_explicit_ledger_never_reads_the_registry(tmp_path, monk
     monkeypatch.setenv(registry.ENV, str(file))
     monkeypatch.delenv("ONLOOP_LEDGER", raising=False)
     own = tmp_path / "dogfood" / "ledger.db"
+    monkeypatch.chdir(tmp_path)
+    # a first start: no registry and no .onloop/ledger.db here: the hub, so a first project can be created and driven
+    assert not cli._fixed_ledger(argparse.Namespace(ledger=None))
+    assert cli._daemon_ledger(argparse.Namespace(ledger=None)) == registry.hub_ledger(file)
+    # an install from before 0.8.0: its .onloop/ledger.db in this folder, no registry: as before
+    (tmp_path / ".onloop").mkdir()
+    (tmp_path / ".onloop" / "ledger.db").write_text("", encoding="utf-8")
+    assert cli._fixed_ledger(argparse.Namespace(ledger=None))
     assert cli._daemon_ledger(argparse.Namespace(ledger=None)) == cli._ledger_path(
         argparse.Namespace(ledger=None)
     )
-    assert cli._fixed_ledger(argparse.Namespace(ledger=None))  # no registry yet: as before
     registry.start(file, registry.add(file, tmp_path / "driven", "driven")["id"])
     assert cli._daemon_ledger(argparse.Namespace(ledger=str(own))) == own
     assert cli._fixed_ledger(argparse.Namespace(ledger=str(own)))
