@@ -18,6 +18,7 @@ import os
 import pathlib
 import secrets
 import shutil
+import stat
 import sys
 import tempfile
 import threading
@@ -63,6 +64,31 @@ def demo_carrier(tmp: pathlib.Path) -> object:
 MARKER = "demo-server.json"
 
 
+def remove(d: pathlib.Path) -> bool:
+    """Remove a demo directory, its marker last, so one that cannot be removed in full keeps its marker and is tried
+    again by the next start. The demo's git repository has read-only object files, which Windows will not delete
+    until they are made writable."""
+
+    def writable(func, path, _exc) -> None:
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+
+    how = {"onexc": writable} if sys.version_info >= (3, 12) else {"onerror": writable}
+    try:
+        for child in d.iterdir():
+            if child.name == MARKER:
+                continue
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child, **how)
+            else:
+                writable(os.unlink, child, None)
+        (d / MARKER).unlink(missing_ok=True)
+        d.rmdir()
+        return True
+    except OSError:
+        return False
+
+
 def sweep(root: pathlib.Path) -> list[str]:
     """Remove the directories earlier demo servers left when they were killed: only those with a marker, and only once
     the process the marker names is gone (its pid and start time, so a reused pid is not mistaken for it)."""
@@ -74,8 +100,7 @@ def sweep(root: pathlib.Path) -> list[str]:
             mark = json.loads((d / MARKER).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue  # no marker: not made by this scheme; left alone
-        if not jobs.alive(mark.get("pid"), mark.get("created")):
-            shutil.rmtree(d, ignore_errors=True)
+        if not jobs.alive(mark.get("pid"), mark.get("created")) and remove(d):
             gone.append(d.name)
     return gone
 
@@ -154,7 +179,7 @@ def main() -> int:
             reader.close()
             writer_ledger.close()
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)  # its own directory, made above
+        remove(tmp)  # its own directory, made above; if that fails, the next start sweeps it
     return 0
 
 
