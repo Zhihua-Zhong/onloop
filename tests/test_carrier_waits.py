@@ -201,6 +201,26 @@ REASONS = [
         "not_driven",
         "this project is not driven; its work waits until you drive it again",
     ),
+    (
+        "global budget: the plan's budget across your projects is used for this hour (2 of 2)",
+        "global_budget",
+        "the plan's budget across your projects is used for now; it goes on by itself",
+    ),
+    (
+        "global budget: this project has used its share for this hour (3 of 2); another waits",
+        "global_budget",
+        "this project has used its share of the plan for this hour, while another waits; it goes on by itself",
+    ),
+    (
+        "global run cap: the cap of 60 runs across your projects is reached",
+        "global_budget",
+        "the run cap you set across your projects is reached; raising it lets them go on",
+    ),
+    (
+        "usage warning (all projects): the plan's budget is used for this hour (2 runs; 1 while the usage warning stands)",
+        "usage_throttle",
+        "your Claude plan is near its limit, so every driven project runs half as often; it goes on by itself",
+    ),
     ("something new", "other", "something new"),
 ]
 SYSTEM_WORDS = (
@@ -385,3 +405,56 @@ def test_the_carriers_settings_file_is_absolute_even_from_a_relative_state_folde
     c = h.carrier(tmp_path)
     rel = loop.Carrier(c.led, c.cfg, pathlib.Path("."))
     assert rel.settings_file(c.cfg.roles[0]).is_absolute()
+
+
+class Shared:
+    """A stand-in for the global budget (decision 0022)."""
+
+    def __init__(self, why=None, until=0.0):
+        self.why, self.until, self.claims, self.warned = why, until, [], []
+
+    def claim(self, role):
+        self.claims.append(role)
+        return self.why
+
+    def warn(self, until, seven_day):
+        self.warned.append((until, seven_day))
+
+    def throttled_until(self):
+        return self.until
+
+
+def test_the_global_budget_is_claimed_at_the_lease_and_a_refusal_is_a_stated_wait(tmp_path):
+    shared = Shared(
+        why="global budget: the plan's budget across your projects is used for this hour (2 of 2)"
+    )
+    c = h.carrier(tmp_path, shared=shared)
+    h.start(c)
+    h.say(c, "hi")
+    rep = c.tick()
+    assert not rep.acted and shared.claims == ["builder"]
+    assert waits(c)[-1]["kind"] == "global_budget"
+    shared.why = None
+    assert c.tick().acted  # the slot is free: the run starts
+
+
+def test_no_slot_is_claimed_for_a_run_that_cannot_start(tmp_path):
+    shared = Shared()
+    c = h.carrier(tmp_path, shared=shared, login=h.LoggedIn("not logged in"))
+    h.start(c)
+    h.say(c, "hi")
+    c.tick()
+    assert shared.claims == []  # signed out: no slot was taken
+
+
+def test_another_projects_usage_warning_slows_this_one(tmp_path):
+    shared = Shared(until=10**10)
+    cfg = h.config(tmp_path, roles={"builder": h.role(cwd=tmp_path, runs_per_hour=2)})
+    c = h.carrier(tmp_path, cfg, shared=shared)
+    h.start(c)
+    h.say(c, "one")
+    c.tick()
+    h.say(c, "two")
+    assert (
+        c.tick().waiting["builder"].startswith("usage warning")
+    )  # halved to 1 an hour by the shared warning

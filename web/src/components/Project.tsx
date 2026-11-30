@@ -46,7 +46,7 @@ function stateWords(m: Milestone, driven: boolean | undefined): string {
 const hours = (h: number) => (h < 1 ? `${Math.round(h * 60)} min` : `${Math.round(h * 10) / 10} h`);
 const range = (lo: number, hi: number) => (lo >= 1 ? `${Math.round(lo * 10) / 10}–${hours(hi)}` : `${hours(lo)}–${hours(hi)}`);
 
-export function ProjectCard({ p, onDrive }: { p: ProjectModel; onDrive?: () => void }) {
+export function ProjectCard({ p, onStart, full }: { p: ProjectModel; onStart?: () => void; full?: boolean }) {
   const ms = p.milestones ?? [];
   const prog = p.progress;
   const way = p.in_the_way ?? [];
@@ -77,13 +77,23 @@ export function ProjectCard({ p, onDrive }: { p: ProjectModel; onDrive?: () => v
       <CardContent className="space-y-4">
         {p.driven === false && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-hover/40 px-3 py-2 text-sm" data-testid="not-driven">
-            <span>Not driven: another project is active. Its work waits until you drive it again.</span>
-            {onDrive && (
-              <Button size="sm" variant="outline" onClick={onDrive} data-testid="drive-this">
-                Drive this project instead
+            <span>Not driven: its work waits until you start driving it.</span>
+            {onStart && !full && (
+              <Button size="sm" variant="outline" onClick={onStart} data-testid="start-driving">
+                Start driving
               </Button>
             )}
+            {onStart && full && <span className="text-muted">3 projects are driven already: stop one first.</span>}
           </div>
+        )}
+        {p.driven && p.driver && p.driver.state !== "running" && (
+          <p className={cn("text-sm", p.driver.state === "given_up" ? "text-danger" : "text-muted")} data-testid="driver-state">
+            {p.driver.state === "starting"
+              ? "Its driver is starting."
+              : p.driver.state === "restarting"
+                ? `Its driver stopped; onloop restarts it (${p.driver.restarts} of 3 in 10 minutes).`
+                : "Its driver stopped 3 times in 10 minutes and onloop stopped restarting it: stop and start driving it once you have looked at driver.log."}
+          </p>
         )}
         {p.problem && <p className="text-sm text-danger" data-testid="project-problem">{p.problem}</p>}
         {p.accepted === false && !p.problem && (

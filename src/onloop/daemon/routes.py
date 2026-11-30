@@ -33,13 +33,15 @@ class Routes:
             )
         self._routes.append((prefix, handler, locked))
 
-    def post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+    def post(self, path: str, body: dict[str, Any], target: Any = None) -> dict[str, Any]:
+        """`target` (ledger, lock): another project's ledger on a hub (decision 0022); None: this onloopd's own."""
+        ledger, lock = target if target is not None else (self._ledger, self._lock)
         for prefix, handler, locked in sorted(self._routes, key=lambda r: -len(r[0])):
             if path.startswith(prefix):
                 if not locked:
-                    return handler(self._ledger, path[len(prefix) :], body)
-                with self._lock:
-                    return handler(self._ledger, path[len(prefix) :], body)
+                    return handler(ledger, path[len(prefix) :], body)
+                with lock:
+                    return handler(ledger, path[len(prefix) :], body)
         if path.startswith("/messages/"):
             raise WriteRefused(
                 404, "messages are off: no carrier configured (a carrier: block in onloopd.yaml)"

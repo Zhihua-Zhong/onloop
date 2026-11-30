@@ -1,6 +1,8 @@
 """The projects API (decision 0022): the wizard's steps end to end, looking at another project is read-only, and only
 an onloopd without a fixed ledger switches what it drives."""
 
+import pathlib
+
 import pytest
 
 from onloop import registry
@@ -24,19 +26,27 @@ def ok_sessions(argv, stdin, env, cwd, timeout):
     return 0, "OK", ""
 
 
+class Supervisor:
+    def __init__(self):
+        self.checks = 0
+
+    def check(self):
+        self.checks += 1
+
+    def status(self):
+        return {}
+
+
 @pytest.fixture
 def api(tmp_path, monkeypatch):
     from onloop import brief
 
     monkeypatch.setattr(brief, "_run", ok_sessions)  # no session is really created
-    here = tmp_path / "here" / ".onloop" / "ledger.db"
+    here = tmp_path / "hub" / "ledger.db"
     here.parent.mkdir(parents=True)
-    stops = []
-    a = project_route.ProjectsAPI(
-        here, fixed=False, reg=tmp_path / "projects.json", stop=lambda: stops.append(1)
+    return project_route.ProjectsAPI(
+        here, fixed=False, reg=tmp_path / "projects.json", supervisor=Supervisor()
     )
-    a.stops = stops
-    return a
 
 
 def test_the_wizard_through_the_api(api, tmp_path):
@@ -78,36 +88,74 @@ def test_the_wizard_through_the_api(api, tmp_path):
     }
 
 
-def test_looking_is_read_only_and_driving_switches_with_a_stop(api, tmp_path):
+def test_looking_is_read_only_and_driving_is_started_and_stopped(api, tmp_path):
     a = api.handle(None, "create", {"folder": str(tmp_path / "a"), "template": "demo-todo", "name": "a"})[
         "project"
     ]
     b = api.handle(None, "create", {"folder": str(tmp_path / "b"), "template": "demo-todo", "name": "b"})[
         "project"
     ]
-    assert registry.driven(api.reg)["id"] == a["id"]
+    assert registry.driven(api.reg) == []
     with Ledger(tmp_path / "b" / ".onloop" / "ledger.db") as led:
         before = led.select("SELECT count(*) AS n FROM events")[0]["n"]
-    api.view(None, b["id"])  # looking at b
+    assert api.view(None, b["id"])["driven"] is False  # looking at b
     with Ledger(tmp_path / "b" / ".onloop" / "ledger.db") as led:
         assert led.select("SELECT count(*) AS n FROM events")[0]["n"] == before
-    assert registry.driven(api.reg)["id"] == a["id"] and api.stops == []  # looking changed nothing
-    out = api.handle(None, "drive", {"id": b["id"]})
-    assert out == {"driven": b["id"], "switching": True, "stopped_driving": "a"}
-    assert registry.driven(api.reg)["id"] == b["id"] and api.stops == [1]
-    assert (api.ledger_path.parent / project_route.SWITCH_FILE).read_text().strip() == b["id"]
+    assert registry.driven(api.reg) == []  # looking changed nothing
+    import time
+
+    assert api.handle(None, "start", {"id": a["id"]})["driven"] == [a["id"]]
+    assert api.handle(None, "start", {"id": b["id"]})["driven"] == [a["id"], b["id"]]
+    time.sleep(0.2)
+    assert api.supervisor.checks >= 1  # the supervisor looks at once, not at its next pass
     listing = api.listing()
-    assert listing["driven"] == b["id"] and listing["fixed"] is False
-    assert {p["name"]: p["driven"] for p in listing["projects"]} == {"a": False, "b": True}
+    assert listing["driven"] == [a["id"], b["id"]] and {
+        p["name"]: p["driven"] for p in listing["projects"]
+    } == {
+        "a": True,
+        "b": True,
+    }
+    assert api.handle(None, "stop", {"id": a["id"]})["driven"] == [b["id"]]
+    over = api.overview()
+    assert [r["name"] for r in over["projects"]] == ["b"] and over["plan_line"] is None
 
 
-def test_an_onloopd_with_a_fixed_ledger_never_switches(tmp_path):
+def test_the_pages_read_the_looked_at_project_and_its_writes_go_to_it(api, tmp_path):
+    a = api.handle(None, "create", {"folder": str(tmp_path / "a"), "template": "demo-todo", "name": "a"})[
+        "project"
+    ]
+    b = api.handle(None, "create", {"folder": str(tmp_path / "b"), "template": "demo-todo", "name": "b"})[
+        "project"
+    ]
+    assert api.reader_for(None) is None  # nothing driven: the hub's own ledger
+    api.handle(None, "start", {"id": b["id"]})
+    assert api.reader_for(None).health()["path"].endswith(str(pathlib.Path("b", ".onloop", "ledger.db")))
+    assert api.reader_for(a["id"]).health()["path"].endswith(str(pathlib.Path("a", ".onloop", "ledger.db")))
+    led, _lock = api.target_for(a["id"])
+    assert str(led.path).endswith(str(pathlib.Path("a", ".onloop", "ledger.db")))
+    assert (
+        api.target_for_ledger(str(tmp_path / "b" / ".onloop" / "ledger.db"))[0].path.parent.parent.name == "b"
+    )
+    with pytest.raises(WriteRefused, match="not a registered project"):
+        api.target_for_ledger(str(tmp_path / "elsewhere" / "ledger.db"))
+
+
+def test_an_onloopd_with_a_fixed_ledger_drives_nothing_else(tmp_path):
     fixed = project_route.ProjectsAPI(tmp_path / "dogfood" / "ledger.db", fixed=True, reg=tmp_path / "p.json")
     pid = registry.add(tmp_path / "p.json", tmp_path / "x", "x")["id"]
-    with pytest.raises(WriteRefused) as e:
-        fixed.handle(None, "drive", {"id": pid})
-    assert e.value.status == 409 and "fixed ledger" in str(e.value)
-    assert not (tmp_path / "dogfood" / project_route.SWITCH_FILE).exists()
+    for action in ("start", "stop"):
+        with pytest.raises(WriteRefused) as e:
+            fixed.handle(None, action, {"id": pid})
+        assert e.value.status == 409 and "one ledger it was given" in str(e.value)
+    assert registry.driven(tmp_path / "p.json") == []
+    assert fixed.overview()["projects"] == []
+
+
+def test_the_overview_shows_the_plans_own_seven_day_figure(api, tmp_path):
+    from onloop import budget
+
+    budget.for_registry(api.reg).warn(10**10, by="a", seven_day=0.87)
+    assert api.overview()["plan_line"] == "Your Claude plan: 87% of this week's limit used"
 
 
 def test_a_project_not_driven_says_so_as_a_wait_of_its_own_kind(api, tmp_path):
@@ -117,10 +165,11 @@ def test_a_project_not_driven_says_so_as_a_wait_of_its_own_kind(api, tmp_path):
     b = api.handle(None, "create", {"folder": str(tmp_path / "b"), "template": "demo-todo", "name": "b"})[
         "project"
     ]
+    api.handle(None, "start", {"id": a["id"]})
     api.handle(None, "team", {"id": b["id"], "picks": {"builder": "builder"}})
     api.handle(None, "roadmap", {"id": b["id"], "milestones": ROADMAP, "accept": True})
-    view = api.view(None, b["id"])  # a is driven: b's ready milestone waits, and says why
+    view = api.view(None, b["id"])  # a is driven, b is not: b's ready milestone waits, and says why
     assert view["driven"] is False
     assert [(h["role"], h["kind"]) for h in view["held"]] == [("builder", "not_driven")]
     assert view["held"][0]["words"] == "this project is not driven; its work waits until you drive it again"
-    assert a["id"] == registry.driven(api.reg)["id"]
+    assert [p["id"] for p in registry.driven(api.reg)] == [a["id"]]

@@ -15,8 +15,11 @@ All notable changes to this project are recorded here. The format follows
     its owner, closes it only on evidence, reopens it after a later change, and asks you after 3 sends;
   - a project's Home: how far from the goal, what is in the way, and a first-project checklist that completes from
     real events;
-  - a project switcher: looking at another project is read-only; "Drive this project instead" asks first, and
-    onloopd restarts on it. An onloopd started with `--ledger` never switches.
+  - several projects driven at once (up to 3): one hub onloopd on its one port, a supervisor, and a windowless driver
+    process per project that a crash in another never stops; "Start driving" and "Stop driving" each ask first;
+    looking at a project is read-only. An onloopd started with `--ledger` drives only its own ledger, as before;
+  - one budget every driven project shares (`budget.db`, `onloop budget`): runs an hour and a day, a run cap, equal
+    shares; a usage warning halves every project's rate, and the overview shows the plan's own seven-day figure.
 
 - A wait is never silent ([decision 0021](docs/decisions/0021-a-wait-is-never-silent.md)): the carrier logs why a
   role's due work is held back (`role.waiting`), and Home and each agent's card say it in plain words, with what

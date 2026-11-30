@@ -54,7 +54,9 @@ def test_create_from_the_demo_template(tmp_path):
     assert raw == {"name": "demo to-do", "checks": [{"name": "tests", "run": "python -m unittest"}]}
     assert (folder / "onloop.yaml").read_text(encoding="utf-8").startswith("# onloop.yaml: this project")
     assert kinds(folder) == ["project.created"]
-    assert registry.driven(reg)["id"] == out["project"]["id"]
+    assert (
+        registry.driven(reg) == [] and registry.read(reg).projects[0]["id"] == out["project"]["id"]
+    )  # not driven yet
     assert out["found"]["language"] == "Python" and out["found"]["git"]["clean"] is True
     r = subprocess.run(["python", "-m", "unittest", "-q"], cwd=folder, capture_output=True, text=True)  # noqa: S603,S607
     assert r.returncode == 0, r.stderr

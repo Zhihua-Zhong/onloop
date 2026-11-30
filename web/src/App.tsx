@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState, type ElementType, type ReactNode } from "react";
 import { Activity, Bell, Bot, CalendarClock, ChevronDown, ChevronRight, ChevronsUpDown, Eye, Plus, Home as HomeIcon, Inbox, Map as MapIcon, Menu as MenuIcon, MessagesSquare, Monitor, Moon, ScrollText, Sun, Target, TriangleAlert, History, UserRound } from "lucide-react";
 import { streamLost, streamNews, useLive, type Live } from "@/lib/live";
-import { agentsApi, homeApi, projectsApi, tasksApi } from "@/lib/api";
+import { agentsApi, homeApi, lookedAt, projectsApi, tasksApi, type ProjectEntry } from "@/lib/api";
 import { useRoleColor } from "@/lib/useRoleColor";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useInStep } from "@/lib/inStep";
@@ -348,14 +348,17 @@ function NavItem({ to, label, icon: Icon, active, testid, onNav, children }: { t
   );
 }
 
-// The project switcher (decision 0022): which project this onloopd serves, whether it is driven, the others to look at
-// (read-only), and a new one. Driving another project is on that project's page, after a confirm: never from here.
+// The project switcher (decision 0022): which project these pages look at, and whether each is driven (several can
+// be). Choosing one opens its page, read-only; starting or stopping driving is on that page, after a confirm, never
+// from here.
 function ProjectSwitcher({ onNav }: { onNav?: () => void }) {
   const q = useQuery({ queryKey: ["projects"], queryFn: projectsApi.list, refetchInterval: 60_000 });
   const l = q.data;
   if (!l) return null;
-  const here = l.projects.find((p) => p.here);
-  const status = (p: { driven: boolean }) => (p.driven && !l.fixed ? "driven" : "not driven");
+  const chosen = lookedAt();
+  const here = l.projects.find((p) => p.id === chosen) ?? l.projects.find((p) => p.here) ?? l.projects.find((p) => p.driven);
+  const status = (p: ProjectEntry) =>
+    !p.driven || l.fixed ? "not driven" : p.driver?.state === "given_up" ? "driver stopped" : p.driver?.state === "restarting" ? "restarting" : "driven";
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -373,7 +376,7 @@ function ProjectSwitcher({ onNav }: { onNav?: () => void }) {
           <DropdownMenuItem key={p.id} asChild>
             <a href={href("project", {}, [p.id])} onClick={onNav} data-testid="project-item">
               <span className="min-w-0 flex-1 truncate">{p.name}</span>
-              <span className={cn("text-xs", p.driven && !l.fixed ? "text-done" : "text-muted")}>{status(p)}</span>
+              <span className={cn("text-xs", status(p) === "driven" ? "text-done" : status(p) === "driver stopped" ? "text-danger" : "text-muted")}>{status(p)}</span>
             </a>
           </DropdownMenuItem>
         ))}

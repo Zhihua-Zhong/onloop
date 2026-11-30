@@ -136,9 +136,18 @@ def main() -> int:
         reg = tmp / "projects.json"  # the demo's own registry: never the person's
         if as_project:
             demo_ledger.project(path, folder)
-            registry.add(reg, folder, "demo to-do")
-        # one project in the registry from the start: what a new one is switched from, and the switcher's other row
-        wizard.create(tmp / "second", "demo-todo", "website refresh", reg=reg)
+            registry.start(reg, registry.add(reg, folder, "demo to-do")["id"])  # the driven one
+        # one project in the registry from the start: the switcher's other row
+        second = wizard.create(tmp / "second", "demo-todo", "website refresh", reg=reg)["project"]
+        if (
+            as_project
+        ):  # two driven projects for the overview, and the plan's own figure, as a warning would carry it
+            import time
+
+            from onloop import budget
+
+            registry.start(reg, second["id"])
+            budget.for_registry(reg).warn(time.time() + 3600, by="demo", seven_day=0.87)
         # the wizard never creates a real session or calls the model here: a stand-in claude answers. Without
         # ONLOOP_DEMO_PROJECT the registry starts empty and the demo ledger is no project's, so Home is as it was
         fake = [sys.executable, str(HERE / "fake_claude.py")]

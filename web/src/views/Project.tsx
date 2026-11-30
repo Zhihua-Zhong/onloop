@@ -1,7 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
-import { projectPost, projectsApi, type ProjectModel } from "@/lib/api";
+import { lookAt, projectPost, projectsApi, type ProjectModel } from "@/lib/api";
 import { href } from "@/lib/route";
 import { Problem } from "@/components/kit";
 import { Checklist, ProjectCard } from "@/components/Project";
@@ -10,65 +9,34 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/basics";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 
-// A project's Home by its id (decision 0022): `#/project/<id>`. Looking is read-only: another project's ledger is read
-// and nothing changes. Only "Drive this project instead" changes the driven project, after a one-line confirm, and the
-// page then waits for onloopd to come back on the new project, at most 90 s.
+// A project's page by its id (decision 0022): `#/project/<id>`. Looking is read-only. Starting or stopping driving it
+// is one confirm away, and nothing else changes what is driven. Several projects are driven at once, each by its own
+// driver under the hub onloopd, so starting one never stops another; the limit is the registry's (3 in 0.8.0).
 
-const SWITCH_LIMIT_MS = 90_000;
-
-export function useSwitch() {
-  const [switching, setSwitching] = useState<{ to: string; name: string; since: number } | null>(null);
-  const [late, setLate] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+export function useDriving() {
   const qc = useQueryClient();
-  useEffect(() => {
-    if (!switching) return;
-    let stop = false;
-    const poll = async () => {
-      while (!stop) {
-        if (Date.now() - switching.since > SWITCH_LIMIT_MS) {
-          setLate(true);
-          return;
-        }
-        try {
-          const l = await projectsApi.list();
-          if (l.here === switching.to) {
-            window.location.hash = href("now");
-            window.location.reload(); // a new onloopd: a new page session
-            return;
-          }
-        } catch {
-          /* onloopd is between processes: keep waiting */
-        }
-        await new Promise((r) => setTimeout(r, 1500));
-      }
-    };
-    void poll();
-    return () => {
-      stop = true;
-    };
-  }, [switching]);
-  const drive = async (id: string, name: string) => {
+  const [error, setError] = useState<string | null>(null);
+  const act = async (id: string, start: boolean) => {
     setError(null);
     try {
-      const out = await projectPost<{ switching: boolean }>("drive", { id });
-      void qc.invalidateQueries({ queryKey: ["projects"] }); // the switcher and this page say which is driven now
-      if (out.switching) setSwitching({ to: id, name, since: Date.now() });
-      else window.location.hash = href("now");
+      await projectPost(start ? "start" : "stop", { id });
+      await qc.invalidateQueries();
     } catch (e) {
       setError(e instanceof Error ? e.message.replace(/^Not taken: /, "") : String(e));
     }
   };
-  return { switching, late, error, drive };
+  return { error, act };
 }
 
-export function DriveConfirm({ open, setOpen, target, current, onDrive }: { open: boolean; setOpen: (o: boolean) => void; target: string; current: string | null; onDrive: () => void }) {
+export function DriveConfirm({ open, setOpen, name, start, onConfirm }: { open: boolean; setOpen: (o: boolean) => void; name: string; start: boolean; onConfirm: () => void }) {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="max-w-[420px] p-5" data-testid="drive-confirm">
-        <DialogTitle className="pr-8 text-base font-semibold">Drive {target} instead?</DialogTitle>
+        <DialogTitle className="pr-8 text-base font-semibold">{start ? `Start driving ${name}?` : `Stop driving ${name}?`}</DialogTitle>
         <DialogDescription className="mt-2 text-sm text-muted">
-          {current ? `${current} stops being driven; its work waits until you drive it again.` : `onloop starts driving ${target}.`}
+          {start
+            ? `onloop sends ${name}'s ready milestones to its roles, within one budget shared by every project you drive.`
+            : `${name} stops being driven; its work waits until you drive it again.`}
         </DialogDescription>
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="ghost" onClick={() => setOpen(false)}>
@@ -77,11 +45,11 @@ export function DriveConfirm({ open, setOpen, target, current, onDrive }: { open
           <Button
             onClick={() => {
               setOpen(false);
-              onDrive();
+              onConfirm();
             }}
             data-testid="drive-confirm-go"
           >
-            Drive {target}
+            {start ? "Start driving" : "Stop driving"}
           </Button>
         </div>
       </DialogContent>
@@ -89,30 +57,14 @@ export function DriveConfirm({ open, setOpen, target, current, onDrive }: { open
   );
 }
 
-export function Switching({ name, late }: { name: string; late: boolean }) {
-  return (
-    <div role="status" className="rounded-md border border-line px-3 py-2 text-sm" data-testid="switching">
-      {late ? (
-        <span>
-          onloopd has not come back on {name} within 90 s. Check its log (onloopd.log next to the ledger), or start it with <code>onloop daemon start</code>.
-        </span>
-      ) : (
-        <span className="inline-flex items-center gap-2">
-          <Loader2 className="size-4 animate-spin" aria-hidden /> Switching to {name}…
-        </span>
-      )}
-    </div>
-  );
-}
-
 export function ProjectView({ id }: { id: string }) {
   const q = useQuery({ queryKey: ["project", id], queryFn: () => projectsApi.project(id), refetchInterval: 15_000 });
-  const list = useQuery({ queryKey: ["projects"], queryFn: projectsApi.list });
-  const [confirm, setConfirm] = useState(false);
-  const sw = useSwitch();
+  const list = useQuery({ queryKey: ["projects"], queryFn: projectsApi.list, refetchInterval: 15_000 });
+  const [confirm, setConfirm] = useState<null | "start" | "stop">(null);
+  const drive = useDriving();
   const p: ProjectModel | undefined = q.data;
-  const driven = list.data?.projects.find((x) => x.driven);
-  const canDrive = list.data && !list.data.fixed && p && p.driven === false;
+  const hub = list.data && !list.data.fixed;
+  const full = !!list.data && list.data.driven.length >= list.data.max_driven;
   return (
     <div className="mx-auto w-full max-w-[980px] space-y-5 px-4 py-6 md:px-8" data-testid="view-project">
       {!p && q.error ? (
@@ -121,18 +73,37 @@ export function ProjectView({ id }: { id: string }) {
         <Skeleton className="h-64" />
       ) : (
         <>
-          {!p.here && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm text-muted" data-testid="looking">
-              Looking at {p.name}, read-only.{driven ? ` ${driven.name} is the driven project.` : ""}
-              {list.data?.fixed ? " This onloopd runs a fixed ledger, so it does not switch projects." : ""}
+              Looking at {p.name}, read-only.
+              {list.data?.fixed ? " This onloopd runs one ledger it was given, so it drives no other project." : ""}
             </p>
-          )}
-          {sw.switching && <Switching name={sw.switching.name} late={sw.late} />}
-          {sw.error && <p className="text-sm text-danger">{sw.error}</p>}
-          <ProjectCard p={p} onDrive={canDrive ? () => setConfirm(true) : undefined} />
+            {hub && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  className="text-sm underline underline-offset-2"
+                  onClick={() => {
+                    lookAt(p.id);
+                    window.location.hash = href("now");
+                  }}
+                  data-testid="open-pages"
+                >
+                  Open its pages
+                </button>
+                {p.driven && (
+                  <Button size="sm" variant="outline" onClick={() => setConfirm("stop")} data-testid="stop-driving">
+                    Stop driving
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+          {drive.error && <p className="text-sm text-danger" data-testid="drive-error">{drive.error}</p>}
+          <ProjectCard p={p} onStart={hub && !p.driven ? () => setConfirm("start") : undefined} full={full} />
           {p.held && p.held.length > 0 && <HeldBack held={p.held} />}
           {p.checklist && <Checklist id={p.id} steps={p.checklist} />}
-          <DriveConfirm open={confirm} setOpen={setConfirm} target={p.name} current={driven?.name ?? null} onDrive={() => sw.drive(p.id, p.name)} />
+          <DriveConfirm open={confirm !== null} setOpen={(o) => !o && setConfirm(null)} name={p.name} start={confirm === "start"} onConfirm={() => drive.act(p.id, confirm === "start")} />
         </>
       )}
     </div>

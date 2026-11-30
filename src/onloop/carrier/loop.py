@@ -101,7 +101,10 @@ def wait_kind(reason: str | None) -> str | None:
         ("observe-only: the carrier is not started", "carrier_off"),
         ("paused: not_logged_in", "not_logged_in"),
         ("paused:", "carrier_paused"),
-        ("not_driven", "not_driven"),  # decision 0022: another project is the driven one
+        ("not_driven", "not_driven"),  # decision 0022: a project not driven
+        ("global run cap", "global_budget"),  # decision 0022: one budget across every driven project
+        ("global budget", "global_budget"),
+        ("usage warning (all projects)", "usage_throttle"),
     ):
         if reason.startswith(prefix):
             return kind
@@ -135,9 +138,13 @@ class Carrier:
         wall: Callable[[], float] = time.time,
         hook_wait_s: float = HOOK_WAIT_S,
         say: Callable[[str], None] = lambda m: None,
+        shared: Any = None,
     ):
         # absolute: a run starts in the role's own folder, so a path relative to here would point elsewhere (spike S7)
         self.led, self.cfg, self.state = ledger, cfg, pathlib.Path(state_dir).resolve()
+        # one budget across every driven project (decision 0022), or None for a carrier on its own (the dogfood's):
+        # .claim(role) -> why not | None, right before the lease; .warn(until, seven_day); .throttled_until()
+        self.shared = shared
         self._places: dict[str, dict[str, str | None]] = {}
         self.lock = lock or threading.Lock()
         self.environ = dict(os.environ if environ is None else environ)
@@ -415,6 +422,8 @@ class Carrier:
         rep = TickReport()
         self.beat = self.clock()
         self._sleep_check(rep)
+        if self.shared is not None:  # another project's usage warning slows this one too (decision 0022)
+            self.rate_factor_until = max(self.rate_factor_until, self.shared.throttled_until())
         with self.w() as led:
             now = led.now()
             messages.expire(led, now)
@@ -781,6 +790,13 @@ class Carrier:
             self._held(role, ids, rep)
             return
         self.held_since.pop(role.session_id, None)
+        if self.shared is not None:
+            # the global budget's slot, at the lease: after the role's own budget, the login and the listing, so a run
+            # that never starts is not counted (spike S7)
+            why = self.shared.claim(role.name)
+            if why:
+                rep.waiting[role.name] = why
+                return
         with self.w() as led:
             claim = lease.acquire(
                 led,
@@ -1033,6 +1049,12 @@ class Carrier:
             )
         elif use.warning:
             self.rate_factor_until = self.wall() + 3600
+            if (
+                self.shared is not None
+            ):  # every driven project's rate halves, and the plan's own figure is kept
+                util = (res.stream.rate_limit or {}).get("utilization") or {}
+                seven = util.get("seven_day") if isinstance(util, dict) else None
+                self.shared.warn(self.rate_factor_until, seven if isinstance(seven, (int, float)) else None)
             self._alert(
                 f"usage_warning:{run_id}",
                 "the plan's usage is close to its limit: the carrier runs at half rate",

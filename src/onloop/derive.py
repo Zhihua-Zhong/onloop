@@ -1286,6 +1286,14 @@ def _runs(n: str) -> str:
 def held_words(kind: str | None, reason: str, role: str = "the role") -> str:
     """A waiting reason as a plain sentence for the person: what it means, and what they can do, if anything. The
     time it lifts, when known, is the page's to add in local time; the carrier's own words stay in `detail`."""
+    if kind == "usage_throttle" and "(all projects)" in reason:
+        return "your Claude plan is near its limit, so every driven project runs half as often; it goes on by itself"
+    if kind == "global_budget":
+        if reason.startswith("global run cap"):
+            return "the run cap you set across your projects is reached; raising it lets them go on"
+        if "its share" in reason:
+            return "this project has used its share of the plan for this hour, while another waits; it goes on by itself"
+        return "the plan's budget across your projects is used for now; it goes on by itself"
     if kind == "usage_throttle":
         n = _PER_HOUR.search(reason)
         return (

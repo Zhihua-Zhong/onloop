@@ -456,13 +456,16 @@ export const agentsApi = {
 
 // -- 0.8.0: projects, the wizard and a project's Home (decision 0022; src/onloop/project_view.py) --------------------
 
-export type ProjectAction = "detect" | "create" | "import" | "goal" | "propose" | "roadmap" | "team" | "drive";
-export interface ProjectEntry { id: string; folder: string; name: string; archived: boolean; driven: boolean; here: boolean }
+export type ProjectAction = "detect" | "create" | "import" | "goal" | "propose" | "roadmap" | "team" | "start" | "stop";
+export type DriverState = "starting" | "running" | "restarting" | "given_up";
+export interface Driver { state: DriverState; pid: number | null; restarts: number }
+export interface ProjectEntry { id: string; folder: string; name: string; archived: boolean; driven: boolean; here: boolean; driver: Driver | null }
 export interface ProjectsModel {
   projects: ProjectEntry[];
-  driven: string | null;
+  driven: string[];
   here: string | null;
   fixed: boolean;
+  max_driven: number;
   templates: Record<string, { responsibility: string; temperament: string; tools: string[] }>;
   starters: Record<string, string>;
 }
@@ -495,6 +498,7 @@ export interface ProjectModel {
   roles?: { name: string; responsibility: string | null; template: string | null }[];
   checklist?: ChecklistStep[];
   held?: Held[];
+  driver?: Driver | null;
 }
 export interface Found {
   folder: string;
@@ -509,7 +513,40 @@ export interface Found {
   notes: string[];
 }
 
+export interface OverviewRow {
+  id: string;
+  name: string;
+  goal?: string | null;
+  progress?: ProjectModel["progress"];
+  held?: Held[];
+  in_the_way?: ProjectModel["in_the_way"];
+  driver: Driver | null;
+  problem?: string;
+  accepted?: boolean;
+}
+export interface OverviewDecision { id: string; title: string | null; author_role: string | null; age_s: number | null; project: string; project_name: string }
+export interface OverviewModel {
+  now: string;
+  projects: OverviewRow[];
+  decisions: OverviewDecision[];
+  decisions_total: number;
+  budget: { per_hour: number; allowed_per_hour: number; this_hour: number; throttled_until: number | null; seven_day: number | null } | null;
+  plan_line: string | null;
+  fixed: boolean;
+}
+
+/** The project whose pages this browser looks at (decision 0022): a cookie the hub reads on every request. */
+export function lookAt(id: string | null): void {
+  document.cookie = id ? `onloop_project=${encodeURIComponent(id)}; path=/; SameSite=Strict` : "onloop_project=; path=/; max-age=0; SameSite=Strict";
+}
+
+export function lookedAt(): string | null {
+  const m = /(?:^|;\s*)onloop_project=([^;]+)/.exec(document.cookie);
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
 export const projectsApi = {
+  overview: () => get<OverviewModel>("/api/overview"),
   list: () => get<ProjectsModel>("/api/projects"),
   project: (id?: string) => get<ProjectModel>(`/api/project${id ? `?id=${encodeURIComponent(id)}` : ""}`),
 };

@@ -1,14 +1,17 @@
-"""The person's projects, and which one onloopd drives (0.8.0, decision 0022).
+"""The person's projects, and which of them onloop drives (0.8.0, decision 0022).
 
-    path() -> Path                     %LOCALAPPDATA%\\onloop\\projects.json (or ~/.local/share/onloop/projects.json)
-    read(file) -> Registry             the projects; an absent file is an empty registry
-    add(file, folder, name) -> entry   register a project folder (idempotent); the first one added is driven
-    drive(file, project_id) -> entry   make it the driven project
-    driven(file) -> entry | None       the driven project, if any
-    ledger_of(entry) -> Path           <folder>/.onloop/ledger.db
+    path() -> Path                       %LOCALAPPDATA%\\onloop\\projects.json (or ~/.local/share/onloop/projects.json)
+    hub_ledger(file) -> Path             onloopd's own ledger in registry mode, next to the registry: never a project's
+    read(file) -> Registry               the projects; an absent file is an empty registry
+    add(file, folder, name) -> entry     register a project folder (idempotent); it is not driven until started
+    start(file, project_id) -> entry     drive it too (at most MAX_DRIVEN at once)
+    stop(file, project_id) -> entry      stop driving it: its work waits until it is driven again
+    driven(file) -> [entry]              the driven projects, in the order they were started
+    ledger_of(entry) -> Path             <folder>/.onloop/ledger.db
 
-One onloopd drives one project at a time. Looking at another project is read-only and never changes what is driven;
-only `drive` does. An explicit `--ledger` on `onloop daemon run` does not read this file at all.
+Several projects are driven at once, each by a driver of its own under onloopd's supervisor. Looking at a project is
+read-only and never starts or stops driving it; only `start` and `stop` do, each after the person's confirm. An onloopd
+started with `--ledger` does not read this file at all.
 """
 
 from __future__ import annotations
@@ -24,12 +27,13 @@ from typing import Any
 from . import fsutil
 
 ENV = "ONLOOP_REGISTRY"  # for tests and for a second person on one machine: another registry file
+MAX_DRIVEN = 3  # 0.8.0's limit: memory, and one Claude plan shared by every driven project
 
 
 @dataclass
 class Registry:
     projects: list[dict[str, Any]] = field(default_factory=list)
-    driven: str | None = None
+    driven: list[str] = field(default_factory=list)
 
 
 def path() -> pathlib.Path:
@@ -42,12 +46,20 @@ def path() -> pathlib.Path:
     return base / "onloop" / "projects.json"
 
 
+def hub_ledger(file: pathlib.Path) -> pathlib.Path:
+    return file.parent / "onloopd" / "ledger.db"
+
+
 def read(file: pathlib.Path) -> Registry:
     try:
         data = json.loads(file.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return Registry()
-    return Registry(projects=list(data.get("projects") or []), driven=data.get("driven"))
+    driven = data.get("driven") or []
+    if isinstance(driven, str):  # an early 0.8.0 registry held one driven project
+        driven = [driven]
+    known = {p["id"] for p in data.get("projects") or []}
+    return Registry(projects=list(data.get("projects") or []), driven=[d for d in driven if d in known])
 
 
 def _write(file: pathlib.Path, reg: Registry) -> None:
@@ -73,24 +85,40 @@ def add(file: pathlib.Path, folder: pathlib.Path, name: str) -> dict[str, Any]:
         reg.projects.append(entry)
     else:
         entry["name"] = name
-    if reg.driven is None:
-        reg.driven = pid
     _write(file, reg)
     return entry
 
 
-def drive(file: pathlib.Path, pid: str) -> dict[str, Any]:
-    reg = read(file)
+def _entry(reg: Registry, pid: str, file: pathlib.Path) -> dict[str, Any]:
     entry = next((p for p in reg.projects if p["id"] == pid), None)
     if entry is None:
         raise KeyError(f"no project {pid} in {file}")
-    if entry.get("archived"):
-        raise ValueError(f"{entry['name']} is archived; it cannot be driven")
-    reg.driven = pid
-    _write(file, reg)
     return entry
 
 
-def driven(file: pathlib.Path) -> dict[str, Any] | None:
+def start(file: pathlib.Path, pid: str) -> dict[str, Any]:
     reg = read(file)
-    return next((p for p in reg.projects if p["id"] == reg.driven), None)
+    entry = _entry(reg, pid, file)
+    if entry.get("archived"):
+        raise ValueError(f"{entry['name']} is archived; it cannot be driven")
+    if pid not in reg.driven:
+        if len(reg.driven) >= MAX_DRIVEN:
+            names = ", ".join(_entry(reg, d, file)["name"] for d in reg.driven)
+            raise ValueError(f"{MAX_DRIVEN} projects are driven already ({names}); stop one first")
+        reg.driven.append(pid)
+        _write(file, reg)
+    return entry
+
+
+def stop(file: pathlib.Path, pid: str) -> dict[str, Any]:
+    reg = read(file)
+    entry = _entry(reg, pid, file)
+    if pid in reg.driven:
+        reg.driven.remove(pid)
+        _write(file, reg)
+    return entry
+
+
+def driven(file: pathlib.Path) -> list[dict[str, Any]]:
+    reg = read(file)
+    return [_entry(reg, d, file) for d in reg.driven]

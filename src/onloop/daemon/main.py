@@ -83,6 +83,11 @@ class DaemonConfig:
     # started with --ledger or $ONLOOP_LEDGER (decision 0022): it never switches projects. Only `onloop daemon run`
     # with neither, on the registry's driven project, sets this False
     fixed: bool = True
+    # a project's driver under the hub onloopd's supervisor (decision 0022): no server and no port of its own. Its
+    # heartbeat names the hub's port and its token file holds the hub's token, so its roles' hooks reach the hub
+    hub_port: int | None = None
+    hub_token: str | None = None
+    shared: Any = None  # the global budget across driven projects (budget.Shared), for the carrier
 
     @property
     def state_dir(self) -> pathlib.Path:
@@ -420,17 +425,28 @@ def _run_locked(
         routes.add("/messages/", messages_route.make(cfg.watch.carrier.message_retention_s))
     from . import project_route
 
-    projects = project_route.ProjectsAPI(
-        cfg.ledger,
-        cfg.fixed,
-        claude=cfg.watch.carrier.claude if cfg.watch.carrier is not None else CarrierConfig().claude,
-        stop=lambda: fsutil.write_atomic(stop_path, f"{os.getpid()}\n", newline="\n"),
-    )
-    routes.add("/projects/", projects.handle, locked=False)  # it never writes this ledger under its lock
-    secret, warning = token.issue(state)
+    projects = None
+    supervisor = None
+    if cfg.hub_port is None:
+        if not cfg.fixed:
+            from . import supervisor as sup
+
+            supervisor = sup.Supervisor(cfg, say=say)
+        projects = project_route.ProjectsAPI(
+            cfg.ledger,
+            cfg.fixed,
+            claude=cfg.watch.carrier.claude if cfg.watch.carrier is not None else CarrierConfig().claude,
+            supervisor=supervisor,
+        )
+        routes.add("/projects/", projects.handle, locked=False)  # it never writes this ledger under its lock
+    secret, warning = token.issue(state, token=cfg.hub_token)
     if warning:
         say(f"onloopd: warning: {warning}")
+    server = None
+    thread = None
     try:
+        if cfg.hub_port is not None:
+            raise _NoServer
         server = srv.make_server(
             reader,
             port=cfg.port,
@@ -449,20 +465,31 @@ def _run_locked(
             ),
             projects=projects,
         )
+    except _NoServer:
+        pass  # a driver: the hub serves this project's pages and takes its hooks
     except srv.PortInUse as e:
         say(f"onloopd: does not start: {e}")
         reader.close()
         ledger.close()
         return 2
-    port = server.server_address[1]
-    thread = threading.Thread(target=server.serve_forever, name="onloopd-http", daemon=True)
-    thread.start()
+    if server is not None:
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, name="onloopd-http", daemon=True)
+        thread.start()
+        if projects is not None:
+            projects.hub_port = port
+        if supervisor is not None:
+            supervisor.start(port, secret)
+    else:
+        port = int(cfg.hub_port)
     dog = None
     if cfg.watch.carrier is not None:
         from ..carrier import loop as carrier_loop
         from . import watchdog
 
-        carrier = carrier_loop.Carrier(ledger, cfg.watch.carrier, state, lock=write_lock, say=say)
+        carrier = carrier_loop.Carrier(
+            ledger, cfg.watch.carrier, state, lock=write_lock, say=say, shared=cfg.shared
+        )
         for note in carrier.boot():
             say(f"onloopd: carrier: {note}")
 
@@ -547,9 +574,12 @@ def _run_locked(
             drive_thread.join(
                 timeout=60
             )  # a check in flight is ended by its own time limit  # a live run is ended by the kill of its job when onloopd exits
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
+        if supervisor is not None:
+            supervisor.stop()  # each driver finishes its tick and stops; one that does not is stopped by its tree
+        if server is not None:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
         reader.close()
         ledger.close()
         stop_path.unlink(missing_ok=True)
@@ -602,6 +632,10 @@ def _start_driver(
     t = threading.Thread(target=loop, name="onloopd-drive", daemon=True)
     t.start()
     return t
+
+
+class _NoServer(Exception):
+    """A driver serves nothing: the hub onloopd serves its project's pages and takes its hooks."""
 
 
 def _read_pid(path: pathlib.Path) -> int | None:

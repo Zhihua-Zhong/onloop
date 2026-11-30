@@ -26,8 +26,12 @@ TOKEN_FILE = "onloopd.token"
 _EXPECTED = ("NT AUTHORITY\\SYSTEM", "BUILTIN\\Administrators", "CREATOR OWNER", "OWNER RIGHTS")
 
 
-def issue(state_dir: pathlib.Path, *, run: Callable[..., object] = procs.run_text) -> tuple[str, str | None]:
-    token = secrets.token_urlsafe(32)
+def issue(
+    state_dir: pathlib.Path, *, run: Callable[..., object] = procs.run_text, token: str | None = None
+) -> tuple[str, str | None]:
+    """A fresh token in `state_dir`, or `token` (a project's driver writes the hub onloopd's, decision 0022, so its
+    roles' hooks are taken by the one onloopd that answers them)."""
+    token = token or secrets.token_urlsafe(32)
     path = state_dir / TOKEN_FILE
     fsutil.write_atomic(path, token + "\n", newline="\n")
     if sys.platform != "win32":

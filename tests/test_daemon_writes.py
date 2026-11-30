@@ -21,7 +21,7 @@ class FakeWriter:
     def __init__(self):
         self.got = []
 
-    def post(self, path, body):
+    def post(self, path, body, target=None):
         if path == "/hooks/refuse":
             raise srv.WriteRefused(422, "not this one")
         self.got.append((path, body))

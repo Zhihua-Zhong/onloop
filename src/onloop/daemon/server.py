@@ -155,7 +155,7 @@ class WriteRefused(Exception):
 class Writer(Protocol):
     """What the write routes call; onloopd's main loop provides it, under its one writer lock."""
 
-    def post(self, path: str, body: dict[str, Any]) -> dict[str, Any]: ...
+    def post(self, path: str, body: dict[str, Any], target: Any = None) -> dict[str, Any]: ...
 
 
 def allowed_hosts(port: int) -> tuple[str, str]:
@@ -415,7 +415,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self._send_json(400, {"error": "the body is not a JSON object"})
             return
         try:
-            out = self.server.writer.post(path, body)
+            # a hook names its ledger (decision 0022): a driven project's hook is written to that project's ledger, by
+            # the one onloopd that answers it; any other write goes to this onloopd's own ledger
+            hook_ledger = body.pop("ledger", None) if path.startswith("/hooks/") else None
+            target = (
+                self.server.projects.target_for_ledger(hook_ledger)
+                if hook_ledger and self.server.projects
+                else None
+            )
+            out = self.server.writer.post(path, body, target=target)
         except WriteRefused as e:
             self._send_json(e.status, {"error": str(e)})
             return
@@ -520,7 +528,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             }
             try:
                 out = self.server.writer.post(
-                    f"/tasks/{UI_TASK_WRITES[path]}", {**keep, "channel": "ui", "by": "human"}
+                    f"/tasks/{UI_TASK_WRITES[path]}",
+                    {**keep, "channel": "ui", "by": "human"},
+                    target=self._ui_target(),
                 )
             except WriteRefused as e:
                 self._send_json(e.status, {"error": str(e)})
@@ -535,7 +545,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self._send_json(400, {"error": 'a message is {"role": ..., "text": ...}'})
             return
         try:
-            out = self.server.writer.post(f"/messages/{role}", {"text": body.get("text"), "channel": "ui"})
+            out = self.server.writer.post(
+                f"/messages/{role}", {"text": body.get("text"), "channel": "ui"}, target=self._ui_target()
+            )
         except WriteRefused as e:
             self._send_json(e.status, {"error": str(e)})
             return
@@ -543,6 +555,30 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self._send_json(500, {"error": f"{type(e).__name__}: {e}"[:300]})
             return
         self._send_json(200, out)
+
+    def _project(self) -> str | None:
+        """The project whose pages this browser looks at (decision 0022): the page's `onloop_project` cookie."""
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == "onloop_project" and v:
+                return v
+        return None
+
+    def _reader(self) -> Any:
+        """The ledger the pages read: the looked-at project's, read-only, on a hub; this onloopd's own otherwise."""
+        projects = self.server.projects
+        if projects is not None and not projects.fixed:
+            r = projects.reader_for(self._project())
+            if r is not None:
+                return r
+        return self.server.reader
+
+    def _ui_target(self) -> Any:
+        """Where the page's writes go: the looked-at project's ledger, on a hub; this onloopd's own otherwise."""
+        projects = self.server.projects
+        if projects is not None and not projects.fixed:
+            return projects.target_for(self._project())
+        return None
 
     def _drain(self) -> None:
         """Read a refused request's body (up to MAX_BODY), so the client sees the answer rather than a reset."""
@@ -564,7 +600,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         query = parse_qs(url.query, keep_blank_values=True)
         flag = query.get("all", ["0"])[0] in ("1", "true")
-        reader = self.server.reader
+        reader = self._reader()
         try:
             if url.path == "/health":
                 body = {
@@ -618,6 +654,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     return
             elif url.path == "/api/heartbeat":
                 body = self._liveness()
+            elif url.path == "/api/overview":
+                body = (
+                    self.server.projects.overview()
+                    if self.server.projects
+                    else {"projects": [], "decisions": [], "fixed": True}
+                )
             elif url.path == "/api/projects":
                 body = (
                     self.server.projects.listing()
@@ -854,7 +896,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def _written_elsewhere(self) -> bool:
         """An onloopd's heartbeat beside the served ledger, fresher than the staleness limit: something writes it."""
         try:
-            path = pathlib.Path(self.server.reader.health()["path"]).parent / "onloopd.heartbeat.json"
+            path = pathlib.Path(self._reader().health()["path"]).parent / "onloopd.heartbeat.json"
             beat = json.loads(path.read_text(encoding="utf-8"))
             age = ev.parse_ts(ev.now_ts()).timestamp() - ev.parse_ts(beat["at"]).timestamp()
         except Exception:  # noqa: BLE001 - no heartbeat beside it, or one onloop cannot read: nothing is writing
@@ -863,7 +905,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def _data_up_to(self) -> str | None:
         try:
-            row = self.server.reader.select("SELECT max(ts_system) AS t FROM events")
+            row = self._reader().select("SELECT max(ts_system) AS t FROM events")
         except Exception:  # noqa: BLE001 - a reader without SQL (a test's) has no end to give
             return None
         return row[0]["t"] if row and row[0]["t"] else None
@@ -890,7 +932,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(b": onloopd stream\n\n")
             self.wfile.flush()
             while not self.server.stopping.is_set():
-                for e in self.server.reader.events_after(after, EVENTS_PAGE):
+                for e in self._reader().events_after(after, EVENTS_PAGE):
                     after = int(e["seq"])
                     data = json.dumps(e, ensure_ascii=False, sort_keys=True)
                     named = "" if plain else f"event: {e['kind']}\n"

@@ -74,19 +74,37 @@ def test_the_audit_still_refuses_a_policy_without_the_identities_with_the_same_m
     assert str(e.value).startswith("onloop: ") and all(m in str(e.value) for m in IDENTITY)
 
 
-def test_the_registry_drives_one_project_and_looking_never_changes_it(tmp_path):
+def test_the_registry_drives_several_projects_each_started_and_stopped_by_the_person(tmp_path):
     file = tmp_path / "reg" / "projects.json"
-    assert registry.driven(file) is None
+    assert registry.driven(file) == []
     a = registry.add(file, tmp_path / "a", "project a")
     b = registry.add(file, tmp_path / "b", "project b")
-    assert registry.driven(file)["id"] == a["id"]  # the first one added is driven
+    c = registry.add(file, tmp_path / "c", "project c")
+    d = registry.add(file, tmp_path / "d", "project d")
+    assert registry.driven(file) == []  # adding a project never drives it
     assert registry.add(file, tmp_path / "a", "renamed a")["id"] == a["id"]  # idempotent
-    assert len(registry.read(file).projects) == 2
-    registry.drive(file, b["id"])
-    assert registry.driven(file)["id"] == b["id"]
+    for x in (a, b, c):
+        registry.start(file, x["id"])
+    assert [e["id"] for e in registry.driven(file)] == [a["id"], b["id"], c["id"]]
+    with pytest.raises(ValueError, match="3 projects are driven already"):
+        registry.start(file, d["id"])
+    registry.stop(file, b["id"])
+    registry.start(file, d["id"])
+    assert [e["name"] for e in registry.driven(file)] == ["renamed a", "project c", "project d"]
     assert registry.ledger_of(b) == (tmp_path / "b").resolve() / ".onloop" / "ledger.db"
     with pytest.raises(KeyError):
-        registry.drive(file, "nope")
+        registry.start(file, "nope")
+
+
+def test_an_early_registry_with_one_driven_project_still_reads(tmp_path):
+    import json
+
+    file = tmp_path / "projects.json"
+    a = registry.add(file, tmp_path / "a", "a")
+    raw = json.loads(file.read_text(encoding="utf-8"))
+    raw["driven"] = a["id"]
+    file.write_text(json.dumps(raw), encoding="utf-8")
+    assert [e["id"] for e in registry.driven(file)] == [a["id"]]
 
 
 def test_the_registry_lives_per_user(monkeypatch, tmp_path):
@@ -99,21 +117,21 @@ def test_the_registry_lives_per_user(monkeypatch, tmp_path):
 
 
 def test_onloopd_with_an_explicit_ledger_never_reads_the_registry(tmp_path, monkeypatch):
-    """The dogfood's onloopd runs with --ledger: that stays exactly as it was (decision 0022)."""
+    """The dogfood's onloopd runs with --ledger: that stays exactly as it was (decision 0022). Without one, a registry
+    makes onloopd the hub, on its own ledger next to the registry, never on a project's."""
     file = tmp_path / "projects.json"
     monkeypatch.setenv(registry.ENV, str(file))
     monkeypatch.delenv("ONLOOP_LEDGER", raising=False)
-    registry.add(file, tmp_path / "driven", "driven")
     own = tmp_path / "dogfood" / "ledger.db"
-    assert cli._daemon_ledger(argparse.Namespace(ledger=str(own))) == own
-    monkeypatch.setenv("ONLOOP_LEDGER", str(own))
-    assert cli._daemon_ledger(argparse.Namespace(ledger=None)) == own
-    monkeypatch.delenv("ONLOOP_LEDGER")
-    assert (
-        cli._daemon_ledger(argparse.Namespace(ledger=None))
-        == (tmp_path / "driven").resolve() / ".onloop" / "ledger.db"
-    )
-    file.unlink()  # no registry: .onloop/ledger.db, as before
     assert cli._daemon_ledger(argparse.Namespace(ledger=None)) == cli._ledger_path(
         argparse.Namespace(ledger=None)
     )
+    assert cli._fixed_ledger(argparse.Namespace(ledger=None))  # no registry yet: as before
+    registry.start(file, registry.add(file, tmp_path / "driven", "driven")["id"])
+    assert cli._daemon_ledger(argparse.Namespace(ledger=str(own))) == own
+    assert cli._fixed_ledger(argparse.Namespace(ledger=str(own)))
+    monkeypatch.setenv("ONLOOP_LEDGER", str(own))
+    assert cli._daemon_ledger(argparse.Namespace(ledger=None)) == own
+    monkeypatch.delenv("ONLOOP_LEDGER")
+    assert cli._daemon_ledger(argparse.Namespace(ledger=None)) == registry.hub_ledger(file)
+    assert not cli._fixed_ledger(argparse.Namespace(ledger=None))

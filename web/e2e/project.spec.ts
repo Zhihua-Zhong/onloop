@@ -37,11 +37,13 @@ test("the wizard: create from the template, pick the team, accept a roadmap, the
   await expect(page.locator('[data-testid="checklist-step"][data-done="1"]')).toHaveCount(3);
   await expect(page.locator('[data-testid="checklist-step"][data-next="1"]')).toContainText("See the first hand-off");
 
-  // driving it is one confirm away, and the confirm says what stops being driven
-  await page.getByTestId("drive-this").click();
-  await expect(page.getByTestId("drive-confirm")).toContainText("website refresh stops being driven; its work waits until you drive it again.");
+  // driving it is one confirm away, and the confirm says what it means; cancelled here, so nothing changes
+  await page.getByTestId("start-driving").click();
+  await expect(page.getByTestId("drive-confirm")).toContainText(`Start driving ${name}?`);
+  await expect(page.getByTestId("drive-confirm")).toContainText("within one budget shared by every project you drive");
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("drive-confirm")).toHaveCount(0);
+  await expect(page.getByTestId("not-driven")).toBeVisible();
 });
 
 test("a folder with files in it is for Import, not the template", async ({ page }) => {
@@ -62,4 +64,25 @@ test("the switcher lists the projects and opens the wizard", async ({ page }, in
   await expect(page.getByTestId("project-menu")).toContainText("website refresh");
   await page.getByTestId("new-project").click();
   await expect(page.getByTestId("view-new")).toBeVisible();
+});
+
+test("starting to drive a project shows it on Home's overview; stopping takes it away", async ({ page }) => {
+  const list = await (await page.request.get("/api/projects")).json();
+  const other = list.projects.find((p: { name: string }) => p.name === "website refresh");
+  await page.goto(`/#/project/${other.id}`);
+  await page.getByTestId("start-driving").click();
+  await page.getByTestId("drive-confirm-go").click();
+  await expect(page.getByTestId("stop-driving")).toBeVisible();
+  await page.goto("/#/");
+  await expect(page.getByTestId("overview")).toContainText("website refresh");
+  await expect(page.getByTestId("overview-budget")).toContainText("1 driven");
+  // undo: this spec runs before the others, which expect Home as the demo has it
+  await page.goto(`/#/project/${other.id}`);
+  await page.getByTestId("stop-driving").click();
+  await expect(page.getByTestId("drive-confirm")).toContainText("website refresh stops being driven; its work waits until you drive it again.");
+  await page.getByTestId("drive-confirm-go").click();
+  await expect(page.getByTestId("start-driving")).toBeVisible();
+  await page.goto("/#/");
+  await expect(page.getByTestId("view-home")).toBeVisible();
+  await expect(page.getByTestId("overview")).toHaveCount(0);
 });

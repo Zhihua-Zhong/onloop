@@ -581,6 +581,8 @@ the repository `gh` finds from the current directory. They run `gh`, so `gh` mus
 | `onloop ledger render` | `--file`, `--policy`, `--html` | 0 |
 | `onloop ledger next` | `--file`, `--policy`, `--role R` (required) | 0 an item, 1 empty queue |
 | `onloop watchdog` | `--file`, `--no-github`, `--repo` | 0 nothing stuck, 1 findings |
+| `onloop budget` | `--per-hour N`, `--per-day N`, `--run-cap N` (0: none): the budget every driven project shares ([decision 0022](decisions/0022-project-goal-roadmap-and-the-driven-project.md)) | 0, 2 a value refused |
+| `onloop daemon drive` | `--ledger`, `--hub-port`, `--tick`: one project's driver; the hub onloopd's supervisor starts it, not you | 0 stopped |
 | `onloop events` | `--ledger FILE` (read-only), `--kind`, `--subject`, `--source`, `--actor`, `--since TIME` and `--until TIME` (the ledger's own time), `--after SEQ`, `--limit N` (up to 500), `--json`: the ledger's events, oldest first, with the filters `/api/events` takes | 0, 1 a filter that is not valid or no ledger |
 | `onloop preflight N` | `--post`, `--json`, `--repo` | 0 |
 | `onloop slot` | `need`, `request`, `wait`, `grant`, `renew`, `release`, `status`; see [automation.md](automation.md) | `wait`: 0 granted, 3 expired, 4 timed out |

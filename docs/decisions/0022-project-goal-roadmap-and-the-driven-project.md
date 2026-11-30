@@ -1,13 +1,16 @@
-# Decision 0022: a project, its goal and roadmap, and the one driven project
+# Decision 0022: a project, its goal and roadmap, and several projects driven at once
 
 - **Status:** Accepted on 2026-11-30, by the onloop lead, with the 0.8.0 plan (the storyline) and the lead's
   conditions on the driven project
 - **Date:** 2026-11-30
 - **Decided by:**
   - the project lead's approval of the 0.8.0 plan: create or import, goal and roadmap, team, drive;
-  - the onloop lead's rulings of 2026-11-30: one onloopd drives one project at a time, and switching what you look at
-    never silently stops driving; the GitHub keys are needed only where GitHub is used
-- **Size:** large: new keys in onloop.yaml, a per-user project registry, new event kinds; no ledger schema change
+  - the onloop lead's rulings of 2026-11-30: the GitHub keys are needed only where GitHub is used; looking is never
+    driving, and nothing stops driving silently;
+  - the project lead's ruling of 2026-11-30: several projects are driven at once (one supervisor, a driver per project,
+    one budget across them), replacing an earlier one-project draft
+- **Size:** large: new keys in onloop.yaml, a per-user registry, a supervisor and a driver per project, a shared
+  budget, new event kinds; no ledger schema change
 
 ## Context
 
@@ -47,30 +50,65 @@ local project with no GitHub must hold.
 - A local project with no GitHub reads its project keys through the project loader, which does not require them.
 - The wizard never writes a placeholder identity.
 
-### 3. One onloopd drives one project (the registry)
+### 3. Several projects driven at once (the registry, the supervisor, one budget)
+
+The model is **several projects driven concurrently**. Mainstream products drive several projects at once, and that is
+how agents let one person do many things (the project lead, 2026-11-30). An earlier draft of this decision (1A: one
+driven project, and a switch that restarted onloopd on another) is withdrawn; its conditions carry over below.
 
 - **The registry** is a per-user file: `%LOCALAPPDATA%\onloop\projects.json` (`~/.local/share/onloop/projects.json`
-  elsewhere). Each project has its folder, its ledger (`<folder>/.onloop/ledger.db`) and whether it is archived. One
-  of them is **the driven project**.
-- `onloop daemon run` (and `start`, `stop`, `status`) with no `--ledger` and no `$ONLOOP_LEDGER` runs the driven
-  project's ledger; with no driven project, `.onloop/ledger.db` as before. An explicit `--ledger` or `$ONLOOP_LEDGER`
-  works exactly as before (the dogfood's onloopd keeps its own), and the registry is then not read.
+  elsewhere). Each project has its folder, its ledger (`<folder>/.onloop/ledger.db`) and whether it is archived. Its
+  `driven` list names the projects being driven, **at most 3 in 0.8.0**. Adding a project never drives it.
+- **The hub.** `onloop daemon run` with no `--ledger` and no `$ONLOOP_LEDGER`, when a registry exists, is the hub:
+  - its own ledger is next to the registry (`onloopd/ledger.db`), never a project's;
+  - it serves the UI and the API on its one port and answers every project's hooks;
+  - it runs the supervisor.
+  An explicit `--ledger` or `$ONLOOP_LEDGER` works exactly as before, and so does a machine with no registry: the
+  dogfood's onloopd keeps its own ledger, drives no other project, and refuses start and stop.
+- **One driver per driven project:** `onloop daemon drive --ledger <project>`, a windowless child process (procs) with
+  no server and no port. It runs the project's tick, carrier, reconcile loop and watchdog, and holds the ledger's lock
+  (decision 0021).
+  - **Its hooks:** its heartbeat names the hub's port and its token file holds the hub's token. A role's hook names
+    its ledger, and the hub writes it there and answers it (the role's decisions as context, the Stop send-back).
+  - **While the hub is down,** hooks spool, as before.
+- **The supervisor** (in the hub):
+  - it starts a driver for each driven project, and stops it (its stop file, then its process tree) when the person
+    stops driving it;
+  - it judges each driver from outside, by its process and its heartbeat, after a 120 s grace period;
+  - it restarts one that is down after 30 s, then 60, then 120, at most 3 times in 10 minutes; then it writes an alert
+    into that project's ledger and stops trying, until the person stops and starts the project again;
+  - it adopts a driver still running from an earlier hub, and never doubles it.
+  One project's driver crashing, hanging or looping never stops another: spike S7 killed one mid-run, and the other
+  project ran and closed a milestone meanwhile.
+- **One budget across projects** (`budget.db`, next to the registry): one Claude plan serves every driven project,
+  and it is the person's own.
+  - **The claim:** a run's slot is claimed right before its lease, after the role's own budget, the login and the
+    listing checks, in one transaction. It checks the global runs per hour and per day, the global run cap, and the
+    project's share. Shares are equal weights, and a project may go past its share only while no other project waits.
+  - **A refused claim** is the role's stated wait, kind `global_budget`, and is recorded once per change of reason.
+  - **A usage warning** seen by any driver halves every project's rate (kind `usage_throttle`).
+  - **The plan's own seven-day figure,** when the warning carries it, is shown on the overview: "Your Claude plan: 87%
+    of this week's limit used". onloop must never be the reason a person hits their limit unawares.
+  - **Defaults:** 30 runs an hour and 300 a day across projects; `onloop budget` shows and sets them, and the run cap.
 - **Looking is not driving.**
-  - Opening another project in the switcher is read-only. It reads that project's ledger, and the driven project keeps
-    going.
-  - Only "Drive this project instead" changes the driven project, after a one-line confirm: "<A> stops being driven;
-    its work waits until you drive it again."
-  - Switching asks onloopd to stop and start on the new project. The page shows "switching…" until the heartbeat is
-    back. If it is not back within 90 s, the page says so plainly and stops waiting.
-- **A project that is not driven says so everywhere:** in the switcher, on its Home ("not driven: another project is
-  active"), and as a waiting reason of its own kind, `not_driven` (decision 0021: a wait is never silent).
-- **Later: several projects driven at once.** The mainstream pattern is one supervisor managing many workloads, as
-  Docker's daemon manages containers or systemd manages units: each project's carrier, loop and watchdog as a managed
-  unit with its own state, started, stopped and restarted by one onloopd. 0.8.0 builds none of it.
+  - The switcher chooses which project's pages a browser looks at (a cookie the hub reads); it changes nothing.
+  - Only "Start driving" and "Stop driving" on a project's page change what is driven, each after a one-line confirm.
+    The stop confirm reads: "<A> stops being driven; its work waits until you drive it again." Nothing ever stops
+    driving silently.
+- **A project that is not driven says so everywhere:**
+  - in the switcher;
+  - on its page ("Not driven: its work waits until you start driving it");
+  - as a waiting reason of its own kind, `not_driven` (decision 0021: a wait is never silent).
+- **The overview** (Home's top, on a hub): one row per driven project, with:
+  - its progress toward its goal and its holds;
+  - its driver's state when it is not running;
+  - the decisions from every project in one order, each with its project;
+  - the global budget, and the plan line.
+- **Later:** more than 3 projects, priorities beyond equal weights, a remote driver.
 
 ### 4. The reconcile loop
 
-- Each cycle, for the driven project, onloopd:
+- Each cycle, in each driven project's driver:
   1. reads the roadmap and observes each open milestone's criteria at the current generation of the files;
   2. sends each ready milestone to its owner (dependencies closed, not waiting on the person, its owner free) as a
      `message` delivery that carries the goal and the milestone;

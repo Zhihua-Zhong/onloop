@@ -25,6 +25,7 @@ LAYERS = {
         "dpapi",
         "secure_store",
         "roadmap",
+        "budget",
         "yamledit",
         "registry",
     },
