@@ -122,8 +122,14 @@ function Numbers({ m, onWaited }: { m: HomeModel; onWaited: () => void }) {
         testid="kpi-delivered"
         label="Delivered"
         value={d.recorded ? String(d.value) : "—"}
-        delta={d.recorded ? vsLastWeek(m.young, <Delta v={d.delta} good="up" />) : <span>none recorded</span>}
-        sub={d.recorded ? `${d.value} ${d.value === 1 ? "change" : "changes"} merged · 7 days` : "connect the code host's ingest to count merges"}
+        delta={d.recorded ? vsLastWeek(m.young, <Delta v={d.delta} good="up" />) : <span>nothing yet</span>}
+        sub={
+          !d.recorded
+            ? "closed milestones and merged changes are counted here"
+            : d.unit === "milestone"
+              ? `${d.value} ${d.value === 1 ? "milestone" : "milestones"} closed on evidence · 7 days`
+              : `${d.value} ${d.value === 1 ? "change" : "changes"} merged · 7 days`
+        }
         spark={d.by_day.reduce<number[]>((acc, n) => [...acc, (acc.at(-1) ?? 0) + n], [])}
         color="hsl(var(--done))"
         to={href("timeline")}
@@ -143,7 +149,7 @@ function Numbers({ m, onWaited }: { m: HomeModel; onWaited: () => void }) {
         testid="kpi-cost"
         label="Per delivery"
         value={c.value != null ? fmtK(c.value) : "—"}
-        delta={c.value != null ? vsLastWeek(m.young, <Delta v={c.delta_pct} good="down" unit="%" />) : <span>no delivery to divide by</span>}
+        delta={c.value != null ? vsLastWeek(m.young, <Delta v={c.delta_pct} good="down" unit="%" />) : <span>after the first delivery</span>}
         sub={`${fmtK(c.tokens)} tokens this week`}
         spark={c.by_day}
         color="hsl(var(--work))"
@@ -516,8 +522,9 @@ function ProjectOnHome() {
   const l = list.data;
   // the project these pages look at: this onloopd's own project, or on a hub the one chosen (else the first driven)
   const chosen = useLookedAtId();
-  const id = chosen ?? l?.here ?? undefined;
-  const has = !!l && (!!l.here || (!l.fixed && (l.driven.length > 0 || !!chosen)));
+  const id = chosen ?? l?.here ?? l?.looked_at ?? undefined;
+  // the project these pages are about, driven or not yet: Home answers "how far from the goal" with one project too
+  const has = !!l && (!!l.here || (!l.fixed && (!!l.looked_at || !!chosen)));
   const q = useQuery({ queryKey: ["project", id ?? "looked-at"], queryFn: () => projectsApi.project(id), enabled: has, refetchInterval: 15_000 });
   const ov = useOverview().data;
   if (!has || !q.data) return null;
@@ -566,7 +573,7 @@ export function HomeView() {
           <Overview />
           <ProjectOnHome />
           <Brief m={m} t={texts} onDecide={decide} />
-          <HeldBack held={m.held ?? []} />
+          <HeldBack held={m.held ?? []} capAction={false} /* the overview above holds Raise the cap */ />
           <Numbers m={m} onWaited={() => document.getElementById("decisions")?.scrollIntoView({ block: "start", behavior: "smooth" })} />
           <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
             <Decisions m={m} t={texts} open={open} setOpen={setOpen} />

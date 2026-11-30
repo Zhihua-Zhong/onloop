@@ -218,3 +218,70 @@ def test_an_empty_ledger_has_a_quiet_home(tmp_path):
     )
     assert h["brief"]["facts"][0] == "Nothing waits on you."
     assert h["unusual"] == [] and r["asks_missing"]["count"] == 0 and r["alerts"] == []
+
+
+def _ended(led, eid, role, usage):
+    led.append(
+        {
+            "id": eid,
+            "source": "carrier",
+            "kind": "run.ended",
+            "subject_ref": f"role:{role}",
+            "actor": "carrier",
+            "payload": {"id": eid, "status": "ok", "usage": usage},
+        }
+    )
+
+
+def test_tokens_come_from_the_runs_when_no_telemetry_is_sent(tmp_path):
+    """The guided run: 12 carrier runs, "0 tokens this week". A run's result reports its own usage."""
+    clock = [NOW]
+    with Ledger(tmp_path / "l.db", clock=lambda: clock[0]) as led:
+        _ended(
+            led, "r1", "builder", {"input": 8, "output": 1027, "cache_creation": 5080, "cache_read": 18376}
+        )
+        _ended(led, "r2", "builder", {"input": 2, "output": 10, "cache_creation": 0})
+        _cost(led, "c1", "reviewer", 500)  # a role with telemetry is counted from it, never twice
+        _ended(led, "r3", "reviewer", {"input": 1, "output": 99, "cache_creation": 0})
+        got = derive.tokens(led, ev.shift_ts(NOW, -3600), ev.shift_ts(NOW, 60))
+    assert got == {"builder": 8 + 1027 + 5080 + 2 + 10, "reviewer": 500}
+
+
+def test_a_local_projects_deliveries_are_its_milestones_closed_on_evidence(tmp_path):
+    """The guided run: m1 closed on evidence, and Home said "Delivered: none recorded, connect the code host's ingest"."""
+    clock = [NOW]
+    with Ledger(tmp_path / "l.db", clock=lambda: clock[0]) as led:
+        led.append(
+            {"id": "acc", "source": "ui", "kind": "roadmap.accepted", "subject_ref": "project", "payload": {}}
+        )
+        m = home.build(led, NOW)
+        d = m["numbers"]["delivered"]
+        assert d["recorded"] and d["unit"] == "milestone" and d["value"] == 0
+        assert "No milestone closed in the last 7 days." in m["brief"]["facts"]
+        for mid, kind in (
+            ("m1", "milestone.closed"),
+            ("m2", "milestone.closed"),
+            ("m2", "milestone.reopened"),
+        ):
+            led.append(
+                {
+                    "id": f"{kind}:{mid}",
+                    "source": "carrier",
+                    "kind": kind,
+                    "subject_ref": f"milestone:{mid}",
+                    "payload": {"milestone": mid},
+                }
+            )
+        m = home.build(led, ev.shift_ts(NOW, 60))
+    d = m["numbers"]["delivered"]
+    assert d["value"] == 1 and d["items"][0]["ref"] == "m1"  # m2 reopened: not delivered
+    assert "1 milestone closed on evidence in the last 7 days." in m["brief"]["facts"]
+    for line in m["brief"]["facts"]:
+        assert "ingest" not in line and "code host" not in line
+
+
+def test_no_empty_state_on_home_speaks_of_the_system(tmp_path):
+    with Ledger(tmp_path / "l.db", clock=lambda: NOW) as led:
+        m = home.build(led, NOW)
+    facts = " ".join(m["brief"]["facts"])
+    assert "ingest" not in facts and "Nothing is delivered yet" in facts

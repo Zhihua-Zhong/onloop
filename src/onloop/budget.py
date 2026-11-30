@@ -170,6 +170,10 @@ class Budget:
                 "allowed_per_hour": max(1, per_hour // 2) if halved else per_hour,
                 "per_day": int(cfg["per_day"]),
                 "run_cap": int(cfg["run_cap"] or 0) or None,
+                # the runs the cap has counted since it was set: the page's "12 of 12" and its Raise the cap
+                "cap_used": con.execute(
+                    "SELECT count(*) FROM claims WHERE at > ?", (float(cfg.get("cap_since") or 0),)
+                ).fetchone()[0],
                 "this_hour": con.execute(
                     "SELECT count(*) FROM claims WHERE at > ?", (now - 3600,)
                 ).fetchone()[0],

@@ -612,6 +612,37 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return r
         return self.server.reader
 
+    def _team(self, reader: Any) -> dict[str, dict[str, Any]] | None:
+        """The looked-at project's team, for Agents (decision 0022): each role's responsibility, and the milestone it
+        waits for when it has done nothing yet. None when there is no project here."""
+        projects = self.server.projects
+        if projects is None:
+            return None
+        try:
+            v = projects.view(reader, self._project())
+        except Exception:  # noqa: BLE001 - a project that does not load lists no team; its page says why
+            return None
+        if not v:
+            return None
+        ms = v.get("milestones") or []
+        state = {m["id"]: m["state"] for m in ms}
+        out: dict[str, dict[str, Any]] = {}
+        for r in v.get("roles") or []:
+            first = next((m for m in ms if m.get("owner") == r["name"] and m["state"] != "closed"), None)
+            if first is None:
+                after = (
+                    "nothing assigned"
+                    if not any(m.get("owner") == r["name"] for m in ms)
+                    else "its milestones are closed"
+                )
+            else:
+                open_deps = [d for d in first.get("depends_on") or [] if state.get(d) != "closed"]
+                after = (
+                    f"{first['id']} after {', '.join(open_deps)}" if open_deps else f"{first['id']} is next"
+                )
+            out[r["name"]] = {"description": r.get("responsibility"), "after": after}
+        return out
+
     def _ui_target(self) -> Any:
         """Where the page's writes go: the looked-at project's ledger, on a hub; this onloopd's own otherwise."""
         projects = self.server.projects
@@ -704,7 +735,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 )
             elif url.path == "/api/projects":
                 body = (
-                    self.server.projects.listing()
+                    self.server.projects.listing(self._project())
                     if self.server.projects
                     else {"projects": [], "fixed": True}
                 )
@@ -747,7 +778,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         self._send_json(404, {"error": f"no role {role!r} in the last two weeks"}, head_only)
                         return
                 else:
-                    body = agents.cards(reader, now, end, self.server.descriptions)
+                    body = agents.cards(reader, now, end, self.server.descriptions, self._team(reader))
             elif url.path == "/api/timeline":
                 from .. import home, timeline_page
 

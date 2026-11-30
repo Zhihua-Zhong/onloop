@@ -158,6 +158,23 @@ def tokens(ledger: Any, start: str, end: str) -> dict[str, int]:
         p = r["payload"] if isinstance(r["payload"], dict) else json.loads(r["payload"] or "{}")
         role = r["actor"] or "(no role)"
         out[role] = out.get(role, 0) + tl.tokens_of(p)[0]
+    # the carrier's runs send no telemetry; each run's result reports its own usage (`run.ended`). A role with no
+    # telemetry in the window is counted from its runs, the same total (input, output, cache creation): never both
+    # (the guided run: 12 turns, "0 tokens this week")
+    runs: dict[str, int] = {}
+    for r in ledger.select(
+        "SELECT subject_ref, payload FROM events WHERE kind = 'run.ended' AND ts_system >= ? AND ts_system < ?",
+        (start, end),
+    ):
+        p = r["payload"] if isinstance(r["payload"], dict) else json.loads(r["payload"] or "{}")
+        u = p.get("usage") or {}
+        role = (r["subject_ref"] or "").removeprefix("role:") or "(no role)"
+        n = sum(u.get(k) if isinstance(u.get(k), int) else 0 for k in ("input", "output", "cache_creation"))
+        if n:
+            runs[role] = runs.get(role, 0) + n
+    for role, n in runs.items():
+        if role not in out:
+            out[role] = n
     return out
 
 

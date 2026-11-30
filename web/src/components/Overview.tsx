@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { heldText } from "@/components/Held";
 import { ProgressBar } from "@/components/Project";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/basics";
+import { RaiseCap, capReached } from "@/components/RaiseCap";
 
 // Several driven projects in one place (0.8.0, decision 0022): "is each project moving, and what needs me?". One row
 // per driven project, the one waiting longest on the person first: its progress (the same bar as its page), what holds
@@ -107,6 +108,14 @@ export function Overview() {
           {b ? ` · ${b.this_hour} of ${b.allowed_per_hour} runs this hour across them` : ""}
           {b?.throttled_until ? " · halved while the plan's usage warning stands" : ""}
         </p>
+        {b && capReached(b) && (
+          <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="cap-reached">
+            <span>
+              The run cap is reached: {b.cap_used} of {b.run_cap} runs. Nothing new starts until you raise it.
+            </span>
+            <RaiseCap b={b} planLine={o.plan_line} />
+          </div>
+        )}
         {o.plan_line && (
           <p className="text-sm font-medium" data-testid="plan-line">
             {o.plan_line}

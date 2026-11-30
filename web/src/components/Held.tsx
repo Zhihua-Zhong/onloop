@@ -1,5 +1,7 @@
+import { useQuery } from "@tanstack/react-query";
 import { Hourglass } from "lucide-react";
-import type { Held } from "@/lib/api";
+import { projectsApi, type Held } from "@/lib/api";
+import { RaiseCap, capReached } from "@/components/RaiseCap";
 import { href } from "@/lib/route";
 import { Tooltip } from "@/components/ui/tooltip";
 
@@ -17,7 +19,10 @@ function since(ts: string): string {
 }
 
 /** Home: one line per held role, shown only while something is held. */
-export function HeldBack({ held }: { held: Held[] }) {
+export function HeldBack({ held, capAction = true }: { held: Held[]; capAction?: boolean }) {
+  // the run cap's wait comes with its action, here where it is said (the overview says it once more, as a count)
+  const ov = useQuery({ queryKey: ["overview"], queryFn: projectsApi.overview, refetchInterval: 30_000, enabled: held.length > 0 }).data;
+  const capped = capAction && held.some((h) => h.detail.startsWith("global run cap")) && !!ov?.budget && capReached(ov.budget);
   if (!held.length) return null;
   return (
     <ul className="space-y-1.5 rounded-lg border border-line bg-surface px-4 py-3" data-testid="held">
@@ -31,6 +36,11 @@ export function HeldBack({ held }: { held: Held[] }) {
           </Tooltip>
         </li>
       ))}
+      {capped && ov?.budget && (
+        <li className="pl-6">
+          <RaiseCap b={ov.budget} planLine={ov.plan_line} />
+        </li>
+      )}
     </ul>
   );
 }

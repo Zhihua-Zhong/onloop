@@ -57,8 +57,12 @@ class ProjectsAPI:
         claude: Sequence[str] | str = "claude",
         reg: pathlib.Path | None = None,
         supervisor: Any = None,
+        first_project: bool = True,
     ):
         self.ledger_path = ledger_path.resolve()
+        # with nothing driven and none chosen, the pages read the first project (False: this onloopd's own ledger,
+        # as the e2e demo serves its demo ledger beside a project it has not set up)
+        self.first_project = first_project
         self.fixed = fixed  # an onloopd with one ledger it was given: never starts or stops driving a project
         self.claude = claude
         self.reg = reg or registry.path()
@@ -78,13 +82,16 @@ class ProjectsAPI:
 
     def _looked_at(self, pid: str | None) -> dict[str, Any] | None:
         """The project a page looks at: the one it names; else the project whose ledger this onloopd serves; else the
-        first driven one; else none, and the pages read this onloopd's own ledger."""
+        first driven one; else the first project; else none, and the pages read this onloopd's own ledger."""
         reg = registry.read(self.reg)
         live = [p for p in reg.projects if not p.get("archived")]
         return (
             next((p for p in live if p["id"] == pid), None)
             or next((p for p in live if registry.ledger_of(p).resolve() == self.ledger_path), None)
             or next((p for p in live if p["id"] in reg.driven), None)
+            or (
+                live[0] if live and self.first_project else None
+            )  # not driven yet: still the one these pages are about
         )
 
     def reader_for(self, pid: str | None) -> Any:
@@ -128,8 +135,10 @@ class ProjectsAPI:
     def _driver_state(self) -> dict[str, dict[str, Any]]:
         return self.supervisor.status() if self.supervisor is not None else {}
 
-    def listing(self) -> dict[str, Any]:
+    def listing(self, pid: str | None = None) -> dict[str, Any]:
+        """`pid`: the page's looked-at project (its cookie), so the listing says which project the pages are about."""
         reg = registry.read(self.reg)
+        looked = None if self.fixed else self._looked_at(pid)
         here = self._entry(None)
         drivers = self._driver_state()
         return {
@@ -145,6 +154,7 @@ class ProjectsAPI:
             ],
             "driven": [] if self.fixed else list(reg.driven),
             "here": here["id"] if here else None,
+            "looked_at": looked["id"] if looked else None,
             "fixed": self.fixed,
             "max_driven": registry.MAX_DRIVEN,
             "templates": {  # the wizard's Team step shows these, word for word (team.py)
@@ -357,6 +367,23 @@ class ProjectsAPI:
                         "payload": {"by": "ui", "why": "start driving"},
                     }
                 )
+
+    def _do_budget(self, body: dict[str, Any]) -> dict[str, Any]:
+        """The run cap, from the page (the person confirmed it there): `raise_by` more runs, counted from the same
+        start as before, or `run_cap: 0` for no cap. The CLI's `onloop budget --run-cap` sets a new cap from now."""
+        b = budget.for_registry(self.reg)
+        st = b.state()
+        if "raise_by" in body:
+            n = body["raise_by"]
+            if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= 1000:
+                raise WriteRefused(422, "raise the cap by a whole number of runs, from 1 to 1000")
+            b.configure(run_cap=(st["run_cap"] or st["cap_used"]) + n)
+        elif body.get("run_cap") == 0:
+            b.configure(run_cap=0)
+        else:
+            raise WriteRefused(422, "say raise_by (runs), or run_cap: 0 for no cap")
+        st = b.state()
+        return {"budget": st, "plan_line": budget.plan_line(st.get("seven_day"))}
 
     def _do_start(self, body: dict[str, Any]) -> dict[str, Any]:
         return self._drive(body, start=True)

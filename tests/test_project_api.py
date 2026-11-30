@@ -154,7 +154,8 @@ def test_looking_is_read_only_and_driving_is_started_and_stopped(api, tmp_path):
 def test_the_pages_read_the_looked_at_project_and_its_writes_go_to_it(api, tmp_path):
     a = ready(api, tmp_path, "a")
     b = ready(api, tmp_path, "b")
-    assert api.reader_for(None) is None  # nothing driven: the hub's own ledger
+    # nothing driven: the first project, so Home answers "how far from the goal" before driving starts too
+    assert api.reader_for(None).health()["path"].endswith(str(pathlib.Path("a", ".onloop", "ledger.db")))
     api.handle(None, "start", {"id": b["id"]})
     assert api.reader_for(None).health()["path"].endswith(str(pathlib.Path("b", ".onloop", "ledger.db")))
     assert api.reader_for(a["id"]).health()["path"].endswith(str(pathlib.Path("a", ".onloop", "ledger.db")))
@@ -208,3 +209,28 @@ def test_start_driving_starts_the_projects_carrier(api, tmp_path):
     assert not (
         tmp_path / "a" / ".onloop" / "carrier.off"
     ).exists()  # starting to drive is the person's own act
+
+
+def test_raise_the_cap_from_the_page_counts_from_the_same_start(api, tmp_path):
+    from onloop import budget
+
+    b = budget.for_registry(api.reg)
+    b.configure(run_cap=2, cap_since=0)
+    for _ in range(2):
+        assert b.claim("p", "builder") is None
+    assert b.claim("p", "builder").startswith("global run cap")
+    st = b.state()
+    assert (st["run_cap"], st["cap_used"]) == (2, 2)
+    out = api.handle(None, "budget", {"raise_by": 3})
+    assert (out["budget"]["run_cap"], out["budget"]["cap_used"]) == (5, 2)  # 3 more, the 2 used still counted
+    assert b.claim("p", "builder") is None
+    for bad in ({"raise_by": 0}, {"raise_by": "5"}, {"raise_by": True}, {}):
+        with pytest.raises(WriteRefused):
+            api.handle(None, "budget", bad)
+    assert api.handle(None, "budget", {"run_cap": 0})["budget"]["run_cap"] is None
+
+
+def test_home_and_agents_read_the_first_project_before_any_is_driven(api, tmp_path):
+    ready(api, tmp_path, "a")
+    assert registry.driven(api.reg) == []
+    assert api.view(None, None)["name"] == "a"

@@ -362,7 +362,7 @@ export interface HomeModel {
   young: boolean;
   brief: { facts: string[]; generated: null | { text: string } };
   numbers: {
-    delivered: { value: number; last_week: number; delta: number | null; by_day: number[]; recorded: boolean; items: { ref: string; title: string; at: string }[] };
+    delivered: { value: number; last_week: number; delta: number | null; by_day: number[]; recorded: boolean; unit?: "milestone" | "change"; items: { ref: string; title: string; at: string }[] };
     waited_h: { value: number; last_week: number; delta: number | null; by_day: number[] };
     cost_per_delivery: { value: number | null; tokens: number; last_week: number | null; delta_pct: number | null; by_day: number[] };
   };
@@ -400,7 +400,7 @@ export const homeApi = {
 
 // -- 0.7.0: Agents and the Timeline (src/onloop/agents.py, src/onloop/timeline_page.py) ------------------------------
 
-export type AgentState = "working" | "waiting" | "idle" | "paused" | "stopped";
+export type AgentState = "working" | "waiting" | "idle" | "paused" | "stopped" | "not_started";
 
 export interface AgentCard {
   role: string;
@@ -456,7 +456,7 @@ export const agentsApi = {
 
 // -- 0.8.0: projects, the wizard and a project's Home (decision 0022; src/onloop/project_view.py) --------------------
 
-export type ProjectAction = "detect" | "create" | "import" | "goal" | "propose" | "roadmap" | "team" | "start" | "stop";
+export type ProjectAction = "detect" | "create" | "import" | "goal" | "propose" | "roadmap" | "team" | "start" | "stop" | "budget";
 export type DriverState = "starting" | "running" | "restarting" | "given_up";
 export interface Driver { state: DriverState; pid: number | null; restarts: number }
 export interface ProjectEntry { id: string; folder: string; name: string; archived: boolean; driven: boolean; here: boolean; driver: Driver | null }
@@ -464,6 +464,7 @@ export interface ProjectsModel {
   projects: ProjectEntry[];
   driven: string[];
   here: string | null;
+  looked_at?: string | null; // the project these pages are about: chosen, else driven, else the first
   fixed: boolean;
   max_driven: number;
   templates: Record<string, { responsibility: string; temperament: string; tools: string[] }>;
@@ -534,7 +535,7 @@ export interface OverviewModel {
   projects: OverviewRow[];
   decisions: OverviewDecision[];
   decisions_total: number;
-  budget: { per_hour: number; allowed_per_hour: number; this_hour: number; throttled_until: number | null; seven_day: number | null } | null;
+  budget: { per_hour: number; allowed_per_hour: number; this_hour: number; throttled_until: number | null; seven_day: number | null; run_cap: number | null; cap_used: number } | null;
   plan_line: string | null;
   fixed: boolean;
 }

@@ -28,6 +28,7 @@ last event, not up to today, so its week is its own last week.
 
 from __future__ import annotations
 
+import json
 import statistics
 from typing import Any
 
@@ -70,11 +71,34 @@ def _delta(now_v: float | None, before: float | None, young: bool) -> float | No
     return round(now_v - before, 3)
 
 
+def _closed(ledger: Any, start: str, end: str) -> list[dict[str, Any]]:
+    """The milestones that closed on evidence in [start, end) and are closed still: what a local project delivers
+    (decision 0022). In the merges' shape, so one count serves both."""
+    last: dict[str, str] = {}
+    closed_at: dict[str, str] = {}
+    for r in ledger.select(
+        "SELECT kind, payload, ts_system FROM events WHERE kind IN ('milestone.closed', 'milestone.reopened') "
+        "AND ts_system < ? ORDER BY seq",
+        (end,),
+    ):
+        p = r["payload"] if isinstance(r["payload"], dict) else json.loads(r["payload"] or "{}")
+        mid = p.get("milestone")
+        last[mid] = r["kind"]
+        if r["kind"] == "milestone.closed":
+            closed_at[mid] = r["ts_system"]
+    return [
+        {"pr": mid, "title": f"milestone {mid}", "t": closed_at[mid]}
+        for mid, k in last.items()
+        if k == "milestone.closed" and start <= closed_at[mid] < end
+    ]
+
+
 def _numbers(ledger: Any, start: str, end: str, young: bool) -> dict[str, Any]:
     before = ev.shift_ts(start, -WEEK_S)
     days = _days(end)
-    merged = derive.merged(ledger, start, end)
-    merged_before = derive.merged(ledger, before, start)
+    roadmap = bool(ledger.select("SELECT 1 FROM events WHERE kind = 'roadmap.accepted' LIMIT 1"))
+    merged = derive.merged(ledger, start, end) + _closed(ledger, start, end)
+    merged_before = derive.merged(ledger, before, start) + _closed(ledger, before, start)
     waited = derive.hours_waited(ledger, start, end)
     waited_before = derive.hours_waited(ledger, before, start)
     tok = sum(derive.tokens(ledger, start, end).values())
@@ -88,7 +112,9 @@ def _numbers(ledger: Any, start: str, end: str, young: bool) -> dict[str, Any]:
             "last_week": len(merged_before),
             "delta": _delta(len(merged), len(merged_before), young),
             "by_day": [sum(1 for m in merged if a <= m["t"] < b) for a, b in days],
-            "recorded": any_merge,  # False: this ledger has never seen a merge (no code host connected)
+            # False: nothing here can be delivered yet (no roadmap accepted, no code host's merges read)
+            "recorded": any_merge or roadmap,
+            "unit": "milestone" if roadmap and not any_merge else "change",
             "items": [{"ref": m["pr"], "title": m["title"] or m["pr"], "at": m["t"]} for m in merged],
         },
         "waited_h": {
@@ -269,7 +295,14 @@ def _brief(
         )
     d = numbers["delivered"]
     if not d["recorded"]:
-        out.append("No merge is recorded yet: connect the code host's ingest to count what was delivered.")
+        out.append("Nothing is delivered yet: closed milestones and merged changes are counted here.")
+    elif d["unit"] == "milestone":
+        tail = "" if young else f", against {d['last_week']} the week before"
+        if d["value"]:
+            word = "milestone" if d["value"] == 1 else "milestones"
+            out.append(f"{d['value']} {word} closed on evidence in the last 7 days{tail}.")
+        else:
+            out.append("No milestone closed in the last 7 days.")
     else:
         word = "change" if d["value"] == 1 else "changes"
         tail = "" if young else f", against {d['last_week']} the week before"

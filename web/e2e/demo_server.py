@@ -179,7 +179,9 @@ def main() -> int:
         # the wizard never creates a real session or calls the model here: a stand-in claude answers. Without
         # ONLOOP_DEMO_PROJECT the registry starts empty and the demo ledger is no project's, so Home is as it was
         fake = [sys.executable, str(HERE / "fake_claude.py")]
-        projects = project_route.ProjectsAPI(path, fixed=False, reg=reg, claude=fake)
+        projects = project_route.ProjectsAPI(
+            path, fixed=False, reg=reg, claude=fake, first_project=as_project
+        )
         # the smart layer's recorded texts (no call to the model); ONLOOP_DEMO_TEXTS=off shows the facts-only pages
         if os.environ.get("ONLOOP_DEMO_TEXTS", "on") != "off":
             demo_ledger.texts(path)

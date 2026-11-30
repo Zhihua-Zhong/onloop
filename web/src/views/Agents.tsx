@@ -16,7 +16,7 @@ import { Avatar, Card, CardContent, CardHeader, CardTitle, Skeleton, StatusDot, 
 // "Stopped" is the only stuck: a carried run that started over an hour ago and did nothing since. A turn that broke a
 // format rule never makes a role look stuck; it is counted under Details · Rule alerts.
 
-const DOT: Record<AgentState, Status> = { working: "working", waiting: "waiting", idle: "idle", paused: "quiet", stopped: "quiet" };
+const DOT: Record<AgentState, Status> = { working: "working", waiting: "waiting", idle: "idle", paused: "quiet", stopped: "quiet", not_started: "quiet" };
 
 export function fmtK(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M`;
@@ -43,8 +43,14 @@ export function StateLine({ a }: { a: AgentCard }) {
 
 function AgentTile({ a }: { a: AgentCard }) {
   const color = useRoleColor();
+  // a role not started yet has no page of its own: its card is not a link (nothing that looks clickable is not)
+  const Tag = a.state === "not_started" ? "div" : "a";
   return (
-    <a href={href("team", {}, [a.role])} className="group block rounded-lg border border-line bg-surface p-4 transition-colors hover:border-fg/20" data-testid={`agent-${a.role}`}>
+    <Tag
+      {...(a.state === "not_started" ? {} : { href: href("team", {}, [a.role]) })}
+      className={cn("group block rounded-lg border border-line bg-surface p-4", a.state !== "not_started" && "transition-colors hover:border-fg/20")}
+      data-testid={`agent-${a.role}`}
+    >
       <div className="flex items-start gap-3">
         <Avatar name={a.role} color={color(a.role)} size={36} />
         <div className="min-w-0 flex-1">
@@ -57,9 +63,11 @@ function AgentTile({ a }: { a: AgentCard }) {
               {a.description}
             </div>
           )}
-          <div className="mt-0.5 truncate text-xs text-muted" data-testid="on-now">
-            {a.state === "stopped" ? a.words : a.on_now ?? "nothing recorded yet"}
-          </div>
+          {a.state !== "not_started" && (
+            <div className="mt-0.5 truncate text-xs text-muted" data-testid="on-now">
+              {a.state === "stopped" ? a.words : a.on_now ?? "nothing recorded yet"}
+            </div>
+          )}
           {a.held && <HeldLine h={a.held} />}
         </div>
         {a.model && <Badge tone="outline">{a.model}</Badge>}
@@ -91,7 +99,7 @@ function AgentTile({ a }: { a: AgentCard }) {
           {a.command}
         </div>
       )}
-    </a>
+    </Tag>
   );
 }
 
@@ -185,7 +193,7 @@ export function AgentDetailView({ role }: { role: string }) {
             <Card className="p-4">
               <div className="text-xs text-muted">Changes merged, 7 days</div>
               <div className="mt-1 text-2xl font-semibold num">{m.delivered.length}</div>
-              {!m.delivered.length && <div className="text-xs text-muted">none recorded as its own</div>}
+              {!m.delivered.length && <div className="text-xs text-muted">nothing delivered by this role yet</div>}
             </Card>
           </div>
           <Card data-testid="agent-decisions">
