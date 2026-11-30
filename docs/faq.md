@@ -11,7 +11,7 @@ There is no daemon and no database. An event-driven dispatcher is on the roadmap
 No. Use a ruleset to block direct pushes to `main`, require pull requests, require the `policy` check, and restrict
 who may bypass. onloop adds the policy, the per-class approvers, the head binding, the self-protecting policy check
 and the audit. If a ruleset stops a direct push, the audit has nothing to report. The audit exists for the day
-something got through. See [the README](../README.md#how-it-relates-to-rulesets-and-codeowners).
+something got through. See [Governance on GitHub](governance.md#how-it-relates-to-rulesets-and-codeowners).
 
 ## Why generate CODEOWNERS instead of writing it?
 

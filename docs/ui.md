@@ -4,8 +4,10 @@ onloopd serves one UI over the ledger at `http://localhost:8790` (decision 0009)
 shell: a sidebar with the main pages (Home, Decisions, Agents, Timeline) and, folded under **Details**, history and
 operations (Map, Replay, Outcome, Conversation, Schedules, Audit, Rule alerts), and "Agents now": every role with its
 state. On a phone the same list opens as a drawer.
-Every request it makes is a GET but two: the Conversation view's compose box, a message to a role
-([decision 0011](decisions/0011-ui-write-path.md)), and a decision's Done or Decline (decision 0013). Where a person can act otherwise, the page shows the exact
+Every request it makes is a GET but a few, each one a person's act: a message to a role from the Conversation view's
+compose box ([decision 0011](decisions/0011-ui-write-path.md)); a decision's answer, Done or Decline, and withdrawing
+it (decision 0013, decision 0020); confirming or keeping apart a proposed merge of two decisions; a ⌘K question; and
+the time of your visit. Where a person can act otherwise, the page shows the exact
 `onloop` command with a copy button. Approvals come later, through the approval channel.
 
 ```text
