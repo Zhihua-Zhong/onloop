@@ -26,6 +26,7 @@ import json
 import pathlib
 import sys
 from collections.abc import Callable
+from typing import Any
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
@@ -1232,6 +1233,164 @@ def texts(path: pathlib.Path, now: str | None = None) -> dict[str, str]:
             )
             out[kind] = "logged"
     return out
+
+
+PROJECT_YAML = """# onloop.yaml: this project as onloop drives it (decision 0022); onloop's wizard and your own edits alike.
+name: demo to-do
+goal: add tasks with due dates, list the overdue ones, and export the list to JSON, with tests
+roles:
+  builder: {responsibility: builds what each milestone asks, with tests, template: builder}
+  reviewer: {responsibility: reviews each change against its milestone, template: reviewer}
+checks:
+  - {name: tests, run: python -m unittest}
+roadmap:
+  - id: m1
+    title: tasks carry a due date
+    exit: [{kind: tests, value: python -m unittest test_due}, {kind: review, value: reviewer}]
+    depends_on: []
+    owner: builder
+    estimate: {o: 0.5, m: 1, p: 2}
+  - id: m2
+    title: the overdue tasks are listed
+    exit: [{kind: tests, value: python -m unittest test_overdue}, {kind: review, value: reviewer}]
+    depends_on: [m1]
+    owner: builder
+    estimate: {o: 0.5, m: 1.5, p: 3}
+  - id: m3
+    title: the list exports to JSON
+    exit: [{kind: tests, value: python -m unittest test_export}, {kind: review, value: reviewer}]
+    depends_on: [m2]
+    owner: builder
+    estimate: {o: 1, m: 1.5, p: 3}
+"""
+
+
+def project(path: pathlib.Path, folder: pathlib.Path, now: str | None = None) -> None:
+    """The demo ledger as a driven project's (0.8.0, decision 0022), for the frames and the browser tests: its
+    onloop.yaml, the wizard's events (created, the team's sessions, the roadmap accepted) and the loop's (m1 closed on
+    evidence; m2 sent and its tests not passing yet). Generic content only; nothing runs."""
+    now = ev.norm_ts(now) if now else ev.now_ts()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "onloop.yaml").write_text(PROJECT_YAML, encoding="utf-8", newline="\n")
+
+    def at(minutes: int) -> str:
+        return ev.shift_ts(now, -minutes * 60)
+
+    def cond(criterion: str, status: str, reason: str, message: str) -> dict[str, Any]:
+        return {
+            "type": "TestsPassing" if criterion.startswith("tests") else "ReviewApproved",
+            "criterion": criterion,
+            "status": status,
+            "reason": reason,
+            "message": message,
+            "observed_generation": "g2",
+            "last_observed": at(5),
+        }
+
+    rows = [
+        (
+            "project.created",
+            "ui",
+            "project",
+            {"name": "demo to-do", "how": "template", "template": "demo-todo"},
+            300,
+        ),
+        (
+            "role.session_created",
+            "carrier",
+            "role:builder",
+            {
+                "role": "builder",
+                "template": "builder",
+                "session_id": "00000000-0000-4000-8000-00000000d001",
+                "s": 4.1,
+            },
+            295,
+        ),
+        (
+            "role.session_created",
+            "carrier",
+            "role:reviewer",
+            {
+                "role": "reviewer",
+                "template": "reviewer",
+                "session_id": "00000000-0000-4000-8000-00000000d002",
+                "s": 3.8,
+            },
+            294,
+        ),
+        ("roadmap.accepted", "ui", "project", {"milestones": ["m1", "m2", "m3"]}, 290),
+        (
+            "milestone.sent",
+            "carrier",
+            "milestone:m1",
+            {"milestone": "m1", "owner": "builder", "generation": "g0", "delivery": "dlv-demo-m1"},
+            289,
+        ),
+        (
+            "milestone.observed",
+            "carrier",
+            "milestone:m1",
+            {
+                "milestone": "m1",
+                "generation": "g1",
+                "closed": True,
+                "summary": [],
+                "conditions": [
+                    cond("tests: python -m unittest test_due", "True", "CommandSucceeded", "exit 0 in 0.4 s"),
+                    cond("review: reviewer", "True", "Approved", "reviewer approved"),
+                ],
+            },
+            120,
+        ),
+        ("milestone.closed", "carrier", "milestone:m1", {"milestone": "m1", "generation": "g1"}, 120),
+        (
+            "milestone.sent",
+            "carrier",
+            "milestone:m2",
+            {"milestone": "m2", "owner": "builder", "generation": "g1", "delivery": "dlv-demo-m2"},
+            119,
+        ),
+        (
+            "milestone.observed",
+            "carrier",
+            "milestone:m2",
+            {
+                "milestone": "m2",
+                "generation": "g2",
+                "closed": False,
+                "summary": [],
+                "conditions": [
+                    cond(
+                        "tests: python -m unittest test_overdue",
+                        "False",
+                        "CommandFailed",
+                        "exit 1 in 0.5 s: FAILED (failures=1)",
+                    ),
+                    cond(
+                        "review: reviewer",
+                        "False",
+                        "NoApproval",
+                        "no `outcome: done ref=m2` from reviewer yet",
+                    ),
+                ],
+            },
+            5,
+        ),
+    ]
+    with Ledger(path) as led:
+        for n, (kind, source, subject, payload, minutes) in enumerate(rows):
+            led.append(
+                {
+                    "id": f"demo-project-{n}",
+                    "source": source,
+                    "kind": kind,
+                    "subject_ref": subject,
+                    "actor": "human" if source == "ui" else "onloopd",
+                    "payload": payload,
+                    "at": at(minutes),
+                }
+            )
 
 
 def held(path: pathlib.Path, now: str | None = None) -> None:

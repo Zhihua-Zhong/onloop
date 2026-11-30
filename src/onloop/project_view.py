@@ -24,18 +24,18 @@ CHECKLIST = [
         "alone": "With Claude Desktop alone you describe the project again in each chat.",
     },
     {
-        "key": "roadmap",
-        "title": "Set the goal and accept the roadmap",
-        "do": "Write the goal in one sentence, edit the proposed milestones, accept them.",
-        "see": "Milestones with checks onloop runs itself, and a range for how long it may take.",
-        "alone": "With Claude Desktop alone the plan lives in a chat, and done is the agent's word.",
-    },
-    {
         "key": "team",
         "title": "Pick the team",
         "do": "Choose the roles; onloop creates a Claude Code session for each.",
         "see": "Each role with what it is responsible for, ready to take work.",
         "alone": "With Claude Desktop alone one agent plays every part in one chat.",
+    },
+    {
+        "key": "roadmap",
+        "title": "Set the goal and accept the roadmap",
+        "do": "Write the goal in one sentence, edit the proposed milestones, accept them.",
+        "see": "Milestones with checks onloop runs itself, and a range for how long it may take.",
+        "alone": "With Claude Desktop alone the plan lives in a chat, and done is the agent's word.",
     },
     {
         "key": "handoff",
@@ -191,6 +191,23 @@ def build(ledger: Any, folder: pathlib.Path, now: str, driven: bool = True) -> d
                 }
             )
     path = rm.critical_path(p.roadmap, closed)
+    held = derive.waits(ledger, now)
+    if not driven and accepted:  # decision 0022: a project not driven says so, as a wait of its own kind
+        owners = sorted({m["owner"] for m in milestones if m["state"] == "ready" and m["owner"]})
+        held += [
+            {
+                "role": owner,
+                "kind": "not_driven",
+                "reason": "not_driven: another project is the driven one",
+                "words": "this project is not driven; its work waits until you drive it again",
+                "detail": "onloopd drives one project at a time; another one is driven now",
+                "until": None,
+                "since": now,
+                "due": 0,
+            }
+            for owner in owners
+            if owner not in {h["role"] for h in held}
+        ]
     return {
         "now": now,
         "folder": str(folder),
@@ -211,5 +228,5 @@ def build(ledger: Any, folder: pathlib.Path, now: str, driven: bool = True) -> d
             for n, s in p.roles.items()
         ],
         "checklist": checklist(ledger, list(p.roles)),
-        "held": derive.waits(ledger, now),
+        "held": held,
     }

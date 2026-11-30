@@ -195,6 +195,11 @@ REASONS = [
         "role_paused",
         "you paused it; `onloop role resume builder` lets it go on",
     ),
+    (
+        "not_driven: another project is the driven one",
+        "not_driven",
+        "this project is not driven; its work waits until you drive it again",
+    ),
     ("something new", "other", "something new"),
 ]
 SYSTEM_WORDS = (

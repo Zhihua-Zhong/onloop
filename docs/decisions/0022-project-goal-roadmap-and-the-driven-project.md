@@ -95,8 +95,8 @@ local project with no GitHub must hold.
 
 - The first-project checklist completes each step from these events, never from a tick box:
   - `project.created`;
+  - every role's `role.session_created` (the team comes before the roadmap: a milestone's owner is a role);
   - `roadmap.accepted`;
-  - every role's `role.session_created`;
   - the first hand-off turn;
   - the first `milestone.closed`.
 - Home for a project answers "how far from the goal" (milestones closed, the critical path's remaining range) and "what

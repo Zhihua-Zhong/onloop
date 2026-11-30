@@ -12,6 +12,49 @@ validates.
 
 A top-level key that is not listed here is ignored.
 
+### The project: name, goal, roadmap (0.8.0)
+
+What onloop drives toward ([decision 0022](decisions/0022-project-goal-roadmap-and-the-driven-project.md)). The
+New-project wizard writes these keys; you can edit them by hand too, and onloop's own edits change only the lines they
+must (comments stay). A local project needs no GitHub identity: `human`, `reviewer`, `agents` and `paths` are required
+only by the merge gate, the audit and the GitHub ingest, which still refuse a file without them.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `name` | string | The project's name, one line of at most 80 characters. |
+| `goal` | string | The goal in one sentence, at most 300 characters. |
+| `roadmap` | list | Up to 12 milestones, each `{id, title, exit, depends_on, owner, estimate}`. |
+| `roles.<role>.responsibility` | string | What the role is responsible for, one line. |
+| `roles.<role>.template` | string | `builder`, `reviewer`, `tester` or `writer`: the team template it came from. |
+
+A milestone:
+- `id`: a short lowercase name (`m1`); `title`: a result someone can check, not an activity.
+- `exit`: 1 to 4 criteria onloop checks itself, never an agent's word: `tests` (one command, no shell, that must exit
+  0), `check` (a name in `checks:`), `review` (a role whose `outcome: done ref=<id>` comes after the files last
+  changed) or `file` (a path that must exist). At least one criterion is not a `file`.
+- `depends_on`: the milestones that must close first; no cycle.
+- `owner`: the role it is sent to. `estimate`: hours `{o, m, p}` with `o <= m <= p`, shown as a range.
+
+onloop does not send a milestone whose criteria all pass before any work (they prove nothing), sends each ready
+milestone at most once per version of the files, and asks you to look after 3 sends that did not close it.
+
+```yaml
+name: demo to-do
+goal: add tasks with due dates, list the overdue ones, and export the list to JSON, with tests
+roles:
+  builder: {responsibility: builds what each milestone asks, with tests, template: builder}
+  reviewer: {responsibility: reviews each change against its milestone, template: reviewer}
+checks:
+  - {name: tests, run: python -m unittest}
+roadmap:
+  - id: m1
+    title: tasks carry a due date
+    exit: [{kind: tests, value: python -m unittest test_due}, {kind: review, value: reviewer}]
+    depends_on: []
+    owner: builder
+    estimate: {o: 0.5, m: 1, p: 2}
+```
+
 ### Identities
 
 | Field | Type | Default | Meaning |

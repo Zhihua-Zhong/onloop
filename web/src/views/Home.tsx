@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useInStep } from "@/lib/inStep";
 import { ArrowDown, ArrowUp, ArrowUpRight, Check, ChevronDown, ChevronRight, ExternalLink, Sparkles } from "lucide-react";
-import { homeApi, type HomeDecision, type HomeModel } from "@/lib/api";
+import { homeApi, projectsApi, type HomeDecision, type HomeModel } from "@/lib/api";
 import { duration } from "@/lib/format";
 import { href } from "@/lib/route";
 import { isUrl } from "@/lib/url";
@@ -14,6 +14,7 @@ import { OptionButtons, Suggested, WrittenMark } from "@/components/Written";
 import { cn } from "@/lib/utils";
 import { Problem } from "@/components/kit";
 import { HeldBack } from "@/components/Held";
+import { Checklist, ProjectCard } from "@/components/Project";
 import { LanesLegend, LanesPicture, RangeTabs } from "@/components/Lanes";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -482,6 +483,21 @@ function HomeLoading() {
   );
 }
 
+// The project this onloopd drives (decision 0022): how far from the goal and what is in the way, above the week. Only
+// when this ledger is a project's; the dogfood's and the demo's Home are as they were.
+function ProjectOnHome() {
+  const list = useQuery({ queryKey: ["projects"], queryFn: projectsApi.list, refetchInterval: 60_000 });
+  const here = list.data?.here ?? undefined;
+  const q = useQuery({ queryKey: ["project", here ?? "here"], queryFn: () => projectsApi.project(here), enabled: !!here, refetchInterval: 15_000 });
+  if (!here || !q.data) return null;
+  return (
+    <div className="space-y-5" data-testid="home-project">
+      <ProjectCard p={q.data} />
+      {q.data.checklist && <Checklist id={q.data.id} steps={q.data.checklist} />}
+    </div>
+  );
+}
+
 export function HomeView() {
   const q = useQuery({ queryKey: ["home"], queryFn: homeApi.home, refetchInterval: 60_000 });
   const texts = useTexts();
@@ -507,6 +523,7 @@ export function HomeView() {
               </p>
             </div>
           </div>
+          <ProjectOnHome />
           <Brief m={m} t={texts} onDecide={decide} />
           <HeldBack held={m.held ?? []} />
           <Numbers m={m} onWaited={() => document.getElementById("decisions")?.scrollIntoView({ block: "start", behavior: "smooth" })} />

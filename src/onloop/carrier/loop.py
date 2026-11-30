@@ -101,6 +101,7 @@ def wait_kind(reason: str | None) -> str | None:
         ("observe-only: the carrier is not started", "carrier_off"),
         ("paused: not_logged_in", "not_logged_in"),
         ("paused:", "carrier_paused"),
+        ("not_driven", "not_driven"),  # decision 0022: another project is the driven one
     ):
         if reason.startswith(prefix):
             return kind

@@ -1315,6 +1315,7 @@ def held_words(kind: str | None, reason: str, role: str = "the role") -> str:
         "carrier_paused": "onloop paused sending; `onloop carrier start` lets it go on",
         "not_opted_in": "it has not opted in to messages from onloop",
         "role_paused": f"you paused it; `onloop role resume {role}` lets it go on",
+        "not_driven": "this project is not driven; its work waits until you drive it again",
     }.get(kind or "", reason)
 
 

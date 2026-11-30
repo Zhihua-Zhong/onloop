@@ -68,7 +68,7 @@ def test_the_wizard_through_the_api(api, tmp_path):
     }
     view = api.view(None, pid)
     assert view["here"] is False and view["name"] == "demo to-do" and view["accepted"] is True
-    assert [s["key"] for s in view["checklist"] if s["done_at"]] == ["created", "roadmap", "team"]
+    assert [s["key"] for s in view["checklist"] if s["done_at"]] == ["created", "team", "roadmap"]
     assert next(s for s in view["checklist"] if s["next"])["key"] == "handoff"
     assert view["milestones"][0]["state"] == "ready" and view["progress"] == {
         "closed": 0,
@@ -108,3 +108,19 @@ def test_an_onloopd_with_a_fixed_ledger_never_switches(tmp_path):
         fixed.handle(None, "drive", {"id": pid})
     assert e.value.status == 409 and "fixed ledger" in str(e.value)
     assert not (tmp_path / "dogfood" / project_route.SWITCH_FILE).exists()
+
+
+def test_a_project_not_driven_says_so_as_a_wait_of_its_own_kind(api, tmp_path):
+    a = api.handle(None, "create", {"folder": str(tmp_path / "a"), "template": "demo-todo", "name": "a"})[
+        "project"
+    ]
+    b = api.handle(None, "create", {"folder": str(tmp_path / "b"), "template": "demo-todo", "name": "b"})[
+        "project"
+    ]
+    api.handle(None, "team", {"id": b["id"], "picks": {"builder": "builder"}})
+    api.handle(None, "roadmap", {"id": b["id"], "milestones": ROADMAP, "accept": True})
+    view = api.view(None, b["id"])  # a is driven: b's ready milestone waits, and says why
+    assert view["driven"] is False
+    assert [(h["role"], h["kind"]) for h in view["held"]] == [("builder", "not_driven")]
+    assert view["held"][0]["words"] == "this project is not driven; its work waits until you drive it again"
+    assert a["id"] == registry.driven(api.reg)["id"]

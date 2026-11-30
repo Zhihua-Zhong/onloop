@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState, type ElementType, type ReactNode } from "react";
-import { Activity, Bell, Bot, CalendarClock, ChevronDown, ChevronRight, Eye, Home as HomeIcon, Inbox, Map as MapIcon, Menu as MenuIcon, MessagesSquare, Monitor, Moon, ScrollText, Sun, Target, TriangleAlert, History, UserRound } from "lucide-react";
+import { Activity, Bell, Bot, CalendarClock, ChevronDown, ChevronRight, ChevronsUpDown, Eye, Plus, Home as HomeIcon, Inbox, Map as MapIcon, Menu as MenuIcon, MessagesSquare, Monitor, Moon, ScrollText, Sun, Target, TriangleAlert, History, UserRound } from "lucide-react";
 import { streamLost, streamNews, useLive, type Live } from "@/lib/live";
-import { agentsApi, homeApi, tasksApi } from "@/lib/api";
+import { agentsApi, homeApi, projectsApi, tasksApi } from "@/lib/api";
 import { useRoleColor } from "@/lib/useRoleColor";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useInStep } from "@/lib/inStep";
@@ -32,6 +32,8 @@ import { SchedulesView } from "@/views/details/Schedules";
 import { AuditView } from "@/views/details/Audit";
 import { ConversationView } from "@/views/details/Conversation";
 import { DigestView } from "@/views/Digest";
+import { NewProjectView } from "@/views/NewProject";
+import { ProjectView } from "@/views/Project";
 
 // The map carries React Flow, so it loads when the map is first opened.
 const MapView = lazy(retrying(() => import("@/views/details/Map")));
@@ -289,6 +291,7 @@ const DETAIL_LABEL: Record<string, string> = { map: "Map", replay: "Replay", out
 
 function pageOf(view: View): { label: string; interim?: string; details: boolean } {
   if (view === "digest") return { label: "Morning digest", details: false };
+  if (view === "project" || view === "new") return { label: view === "new" ? "New project" : "Project", details: false };
   const main = MAIN.find((p) => p.view === view);
   if (main) return { label: main.label, interim: main.interim, details: false };
   return { label: DETAIL_LABEL[view] ?? view, details: true };
@@ -345,6 +348,46 @@ function NavItem({ to, label, icon: Icon, active, testid, onNav, children }: { t
   );
 }
 
+// The project switcher (decision 0022): which project this onloopd serves, whether it is driven, the others to look at
+// (read-only), and a new one. Driving another project is on that project's page, after a confirm: never from here.
+function ProjectSwitcher({ onNav }: { onNav?: () => void }) {
+  const q = useQuery({ queryKey: ["projects"], queryFn: projectsApi.list, refetchInterval: 60_000 });
+  const l = q.data;
+  if (!l) return null;
+  const here = l.projects.find((p) => p.here);
+  const status = (p: { driven: boolean }) => (p.driven && !l.fixed ? "driven" : "not driven");
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" className="mb-3 flex w-full items-center justify-between gap-2 rounded-md border border-line px-2 py-1.5 text-left hover:bg-hover" data-testid="project-switcher">
+          <span className="min-w-0">
+            <span className="block truncate text-sm font-medium">{here?.name ?? (l.projects.length ? "No project here" : "No project yet")}</span>
+            <span className="block text-xs text-muted">{here ? status(here) : l.projects.length ? `${l.projects.length} to look at` : "start one"}</span>
+          </span>
+          <ChevronsUpDown className="size-4 shrink-0 text-muted" aria-hidden />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-[240px]" data-testid="project-menu">
+        {l.projects.length > 0 && <DropdownMenuLabel>Projects</DropdownMenuLabel>}
+        {l.projects.map((p) => (
+          <DropdownMenuItem key={p.id} asChild>
+            <a href={href("project", {}, [p.id])} onClick={onNav} data-testid="project-item">
+              <span className="min-w-0 flex-1 truncate">{p.name}</span>
+              <span className={cn("text-xs", p.driven && !l.fixed ? "text-done" : "text-muted")}>{status(p)}</span>
+            </a>
+          </DropdownMenuItem>
+        ))}
+        {l.projects.length > 0 && <DropdownMenuSeparator />}
+        <DropdownMenuItem asChild>
+          <a href={href("new")} onClick={onNav} data-testid="new-project">
+            <Plus aria-hidden /> New project
+          </a>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 function Sidebar({ view, onNav }: { view: View; onNav?: () => void }) {
   const inDetails = DETAILS.includes(view);
   const [open, setOpen] = useState(inDetails);
@@ -357,6 +400,7 @@ function Sidebar({ view, onNav }: { view: View; onNav?: () => void }) {
         <span className="grid h-6 w-6 place-items-center rounded-md bg-fg text-[11px] font-bold text-bg" aria-hidden>ol</span>
         onloop
       </a>
+      <ProjectSwitcher onNav={onNav} />
       {MAIN.map((p) => (
         <NavItem key={p.key} to={href(p.view)} label={p.label} icon={p.icon} active={view === p.view} testid={`nav-${p.key}`} onNav={onNav}>
           {p.key === "decisions" && <DecisionsBadge />}
@@ -464,6 +508,8 @@ export default function App() {
               {route.view === "now" && <HomeView />}
               {route.view === "decisions" && <DecisionsView params={route.params} />}
               {route.view === "digest" && <DigestView />}
+              {route.view === "project" && (route.path[0] ? <ProjectView id={route.path[0]} /> : <NewProjectView params={route.params} />)}
+              {route.view === "new" && <NewProjectView params={route.params} />}
               {route.view === "rules" && <RuleAlertsView />}
               {route.view === "map" && (
                 <Suspense fallback={<div className="p-4"><Loading what="the map" /></div>}>

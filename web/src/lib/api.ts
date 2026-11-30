@@ -287,7 +287,7 @@ export const tasksApi = {
 
 // The page's task writes (decision 0013): evidence from a local user, never an approval. Same rules as a message.
 export async function uiPost(
-  path: "/ui/tasks/resolve" | "/ui/tasks/keep" | "/ui/tasks/withdraw" | "/ui/tasks/tidy" | "/ui/tasks/merge" | "/ui/tasks/unmerge" | "/ui/tasks/keep_apart" | "/ui/ask" | "/ui/visits",
+  path: "/ui/tasks/resolve" | "/ui/tasks/keep" | "/ui/tasks/withdraw" | "/ui/tasks/tidy" | "/ui/tasks/merge" | "/ui/tasks/unmerge" | "/ui/tasks/keep_apart" | "/ui/ask" | "/ui/visits" | `/ui/projects/${ProjectAction}`,
   body: Record<string, unknown>,
 ): Promise<unknown> {
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -453,3 +453,67 @@ export const agentsApi = {
   one: (role: string) => get<AgentDetailModel>(`/api/agents/${encodeURIComponent(role)}`),
   timeline: (days: number) => get<TimelineModel>(`/api/timeline?days=${days}`),
 };
+
+// -- 0.8.0: projects, the wizard and a project's Home (decision 0022; src/onloop/project_view.py) --------------------
+
+export type ProjectAction = "detect" | "create" | "import" | "goal" | "propose" | "roadmap" | "team" | "drive";
+export interface ProjectEntry { id: string; folder: string; name: string; archived: boolean; driven: boolean; here: boolean }
+export interface ProjectsModel {
+  projects: ProjectEntry[];
+  driven: string | null;
+  here: string | null;
+  fixed: boolean;
+  templates: Record<string, { responsibility: string; temperament: string; tools: string[] }>;
+  starters: Record<string, string>;
+}
+export type CriterionKind = "tests" | "check" | "review" | "file";
+export interface Criterion { kind: CriterionKind; value: string }
+export interface Estimate { o: number; m: number; p: number }
+export interface MilestoneSpec { id: string; title: string; exit: Criterion[]; depends_on: string[]; owner?: string | null; estimate?: Estimate | null }
+export type MilestoneState = "closed" | "waits_on_you" | "vacuous" | "in_flight" | "checking" | "after" | "ready" | "planned";
+export interface Milestone extends MilestoneSpec {
+  state: MilestoneState;
+  sends: number;
+  closed_at: string | null;
+  false: { criterion: string; reason: string; message: string }[];
+  decisions: { id: string; title: string | null; from: string | null }[];
+}
+export interface ChecklistStep { key: string; title: string; do: string; see: string; alone: string; done_at: string | null; next: boolean }
+export interface ProjectModel {
+  id: string;
+  here: boolean;
+  now?: string;
+  folder?: string;
+  name: string;
+  goal?: string | null;
+  driven?: boolean;
+  accepted?: boolean;
+  problem?: string;
+  progress?: { closed: number; total: number; left_h: { low: number; high: number; expected: number } | null; critical: string[] };
+  milestones?: Milestone[];
+  in_the_way?: { kind: "decision" | "vacuous" | "check"; milestone: string; title: string; id?: string }[];
+  roles?: { name: string; responsibility: string | null; template: string | null }[];
+  checklist?: ChecklistStep[];
+  held?: Held[];
+}
+export interface Found {
+  folder: string;
+  exists: boolean;
+  empty: boolean;
+  language: string | null;
+  test_command: string | null;
+  ci: string[];
+  git: { repo: boolean; branch?: string | null; clean?: boolean };
+  has_onloop_yaml: boolean;
+  files: number;
+  notes: string[];
+}
+
+export const projectsApi = {
+  list: () => get<ProjectsModel>("/api/projects"),
+  project: (id?: string) => get<ProjectModel>(`/api/project${id ? `?id=${encodeURIComponent(id)}` : ""}`),
+};
+
+export function projectPost<T = unknown>(action: ProjectAction, body: Record<string, unknown>): Promise<T> {
+  return uiPost(`/ui/projects/${action}`, body) as Promise<T>;
+}

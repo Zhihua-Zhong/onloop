@@ -123,8 +123,26 @@ def main() -> int:
         print(f"removed {len(swept)} demo folder(s) left by killed demo servers", flush=True)
     tmp = make_dir(root)
     try:
-        path = tmp / "ledger.db"
+        # a driven project (decision 0022), for the 0.8.0 frames and project tests: ONLOOP_DEMO_PROJECT=on puts the demo
+        # ledger in a project folder, with a registry of its own holding it and a second, new project to look at
+        as_project = os.environ.get("ONLOOP_DEMO_PROJECT") == "on"
+        folder = tmp / "project"
+        path = folder / ".onloop" / "ledger.db" if as_project else tmp / "ledger.db"
+        path.parent.mkdir(parents=True, exist_ok=True)
         demo_ledger.build(path)
+        from onloop import registry, wizard
+        from onloop.daemon import project_route
+
+        reg = tmp / "projects.json"  # the demo's own registry: never the person's
+        if as_project:
+            demo_ledger.project(path, folder)
+            registry.add(reg, folder, "demo to-do")
+        # one project in the registry from the start: what a new one is switched from, and the switcher's other row
+        wizard.create(tmp / "second", "demo-todo", "website refresh", reg=reg)
+        # the wizard never creates a real session or calls the model here: a stand-in claude answers. Without
+        # ONLOOP_DEMO_PROJECT the registry starts empty and the demo ledger is no project's, so Home is as it was
+        fake = [sys.executable, str(HERE / "fake_claude.py")]
+        projects = project_route.ProjectsAPI(path, fixed=False, reg=reg, claude=fake)
         # the smart layer's recorded texts (no call to the model); ONLOOP_DEMO_TEXTS=off shows the facts-only pages
         if os.environ.get("ONLOOP_DEMO_TEXTS", "on") != "off":
             demo_ledger.texts(path)
@@ -151,6 +169,10 @@ def main() -> int:
         routes.add("/messages/", messages)
         # the task list's writes, as onloopd serves them (the page's /ui/tasks/* and /ui/visits become these)
         routes.add("/tasks/", dict(daemon.ROUTES)["/tasks/"])
+        if (
+            projects is not None
+        ):  # the wizard's steps and the switch, as onloopd serves them (no restart here)
+            routes.add("/projects/", projects.handle, locked=False)
         server = srv.make_server(
             reader,
             port=port,
@@ -160,6 +182,7 @@ def main() -> int:
             carrier=lambda: None if off.exists() else cfg,
             descriptions=demo_ledger.DESCRIPTIONS,  # as a team's onloop.yaml would say them
             asker=demo_ledger.asker(path),  # ⌘K: the recorded answer, never the model
+            projects=projects,
         )
         stop = threading.Event()
 

@@ -8,6 +8,16 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Projects, driven to a goal ([decision 0022](docs/decisions/0022-project-goal-roadmap-and-the-driven-project.md)):
+  - the New-project wizard: create from the demo template or import a folder (onloop says what it found first), pick
+    the team (one Claude Code session per role, never a shell), write the goal, edit and accept a proposed roadmap;
+  - a roadmap of milestones whose checks onloop runs itself, and a reconcile loop that sends each ready milestone to
+    its owner, closes it only on evidence, reopens it after a later change, and asks you after 3 sends;
+  - a project's Home: how far from the goal, what is in the way, and a first-project checklist that completes from
+    real events;
+  - a project switcher: looking at another project is read-only; "Drive this project instead" asks first, and
+    onloopd restarts on it. An onloopd started with `--ledger` never switches.
+
 - A wait is never silent ([decision 0021](docs/decisions/0021-a-wait-is-never-silent.md)): the carrier logs why a
   role's due work is held back (`role.waiting`), and Home and each agent's card say it in plain words, with what
   you can do and when it lifts.

@@ -21,7 +21,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from .. import events as ev
-from .. import fsutil, registry, wizard, yamledit
+from .. import fsutil, registry, team, wizard, yamledit
 from .. import project as proj
 from .server import WriteRefused
 
@@ -67,6 +67,11 @@ class ProjectsAPI:
             "driven": reg.driven,
             "here": here["id"] if here else None,
             "fixed": self.fixed,
+            "templates": {  # the wizard's Team step shows these, word for word (team.py)
+                name: {k: t[k] for k in ("responsibility", "temperament", "tools")}
+                for name, t in team.TEMPLATES.items()
+            },
+            "starters": dict(wizard.TEMPLATES),
         }
 
     def view(self, reader: Any, pid: str | None) -> dict[str, Any] | None:
@@ -191,8 +196,6 @@ class ProjectsAPI:
         return {"milestones": len(milestones), "accepted": bool(body.get("accept"))}
 
     def _do_team(self, body: dict[str, Any]) -> dict[str, Any]:
-        from .. import team
-
         _, folder = self._project(body)
         picks = body.get("picks")
         if not isinstance(picks, dict) or not picks:
