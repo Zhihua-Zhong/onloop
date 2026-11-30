@@ -12,6 +12,7 @@ import pathlib
 from typing import Any
 
 from . import derive
+from . import events as ev
 from . import project as proj
 from . import roadmap as rm
 from .tasks import headline
@@ -53,6 +54,80 @@ CHECKLIST = [
         "alone": "With Claude Desktop alone you check the work yourself, or take its word.",
     },
 ]
+
+
+VERBS = {
+    "Edit": "editing",
+    "MultiEdit": "editing",
+    "Write": "writing",
+    "NotebookEdit": "editing",
+    "Read": "reading",
+    "Grep": "searching for",
+    "Glob": "looking for",
+}
+ACTIVITY_FRESH_S = 1800  # a step line older than this is not "now"
+
+
+def activity(folder: pathlib.Path, now: str) -> dict[str, Any] | None:
+    """What a role is doing on its milestone right now, from the carrier's last tool call (carrier/loop.py's
+    activity.json): "editing todo.py", with when. None when there is none, or it is older than half an hour."""
+    try:
+        a = json.loads((folder / ".onloop" / "activity.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    try:
+        age = (ev.parse_ts(now) - ev.parse_ts(a["at"])).total_seconds()
+    except (KeyError, ValueError, ev.EventError):
+        return None
+    if age > ACTIVITY_FRESH_S:
+        return None
+    target = a.get("target")
+    if target:
+        try:
+            target = pathlib.Path(target).resolve().relative_to(folder.resolve()).as_posix()
+        except (ValueError, OSError):
+            target = pathlib.Path(target).name or target
+    verb = VERBS.get(a.get("tool", ""), f"using {a.get('tool', 'a tool')}")
+    return {
+        "role": a.get("role"),
+        "words": f"{verb} {target}" if target else verb,
+        "at": a["at"],
+        "age_s": age,
+    }
+
+
+def _actuals(roadmap: list[dict[str, Any]], events: dict[str, Any], closed: set[str]) -> list[dict[str, Any]]:
+    """How long each closed milestone took, from its first send to its close, against the plan's estimate: the basis
+    of a remaining-time estimate once there is one (progress UIs and CI learn from observed durations)."""
+    out = []
+    for m in roadmap:
+        if m["id"] not in closed or not (m.get("estimate") or {}).get("m"):
+            continue
+        evs = events.get(m["id"], [])
+        sent = next((e["at"] for k, e in evs if k == "milestone.sent"), None)
+        done = next((e["at"] for k, e in reversed(evs) if k == "milestone.closed"), None)
+        if sent and done:
+            took = max(0.0, (ev.parse_ts(done) - ev.parse_ts(sent)).total_seconds() / 3600)
+            out.append({"id": m["id"], "took_h": round(took, 3), "planned_h": float(m["estimate"]["m"])})
+    return out
+
+
+def _left(path: Any, actuals: list[dict[str, Any]]) -> dict[str, Any]:
+    """The time left on the longest chain: the plan's range while nothing has closed; once milestones have, the plan
+    scaled by how long they really took, and says so (the guided run: "11.8-17.5 h left" after m1 took minutes)."""
+    out = {"low": path.low_h, "high": path.high_h, "expected": path.expected_h, "basis": "plan", "from": []}
+    planned = sum(a["planned_h"] for a in actuals)
+    if actuals and planned > 0:
+        ratio = sum(a["took_h"] for a in actuals) / planned
+        out.update(
+            expected=round(path.expected_h * ratio, 3),
+            low=round(path.low_h * ratio, 3),
+            high=round(path.high_h * ratio, 3),
+            basis="actuals",
+            ratio=round(ratio, 3),
+            **{"from": actuals},
+        )
+    return out
 
 
 def run_hint(folder: pathlib.Path, p: Any) -> str | None:
@@ -162,7 +237,7 @@ def build(ledger: Any, folder: pathlib.Path, now: str, driven: bool = True) -> d
         return {"now": now, "folder": str(folder), "problem": problem, "driven": driven}
     events: dict[str, list[tuple[str, dict[str, Any]]]] = {}
     for r in ledger.select(
-        "SELECT kind, ts_system, payload FROM events WHERE kind LIKE 'milestone.%' ORDER BY seq"
+        "SELECT kind, COALESCE(at, ts_system) AS ts_system, payload FROM events WHERE kind LIKE 'milestone.%' ORDER BY seq"
     ):
         events.setdefault(_p(r)["milestone"], []).append((r["kind"], {**_p(r), "at": r["ts_system"]}))
     accepted = bool(ledger.select("SELECT 1 FROM events WHERE kind = 'roadmap.accepted' LIMIT 1"))
@@ -192,6 +267,7 @@ def build(ledger: Any, folder: pathlib.Path, now: str, driven: bool = True) -> d
     )
     milestones = []
     in_the_way: list[dict[str, Any]] = []
+    now_line = activity(folder, now)
     for mid in rm.order(p.roadmap):
         m = next(x for x in p.roadmap if x["id"] == mid)
         evs = events.get(mid, [])
@@ -233,6 +309,12 @@ def build(ledger: Any, folder: pathlib.Path, now: str, driven: bool = True) -> d
                     {"criterion": c["criterion"], "reason": c["reason"], "message": c["message"]}
                     for c in false
                 ],
+                # what its owner is doing on it now, from the run's last tool call: CI's live step line
+                "now": (
+                    now_line
+                    if state == "in_flight" and now_line and now_line.get("role") == m.get("owner")
+                    else None
+                ),
                 # what it produced: the files changed from its send to its close (snapshot.py), for "Show the change"
                 "change": _change(folder, evs) if state == "closed" else None,
                 # what onloop last observed, each check as it ran: what "closed on evidence" rests on
@@ -279,6 +361,7 @@ def build(ledger: Any, folder: pathlib.Path, now: str, driven: bool = True) -> d
                 }
             )
     path = rm.critical_path(p.roadmap, closed)
+    actuals = _actuals(p.roadmap, events, closed)
     held = derive.waits(ledger, now)
     if not driven and accepted:  # decision 0022: a project not driven says so, as a wait of its own kind
         owners = sorted({m["owner"] for m in milestones if m["state"] == "ready" and m["owner"]})
@@ -307,7 +390,7 @@ def build(ledger: Any, folder: pathlib.Path, now: str, driven: bool = True) -> d
         "progress": {
             "closed": len(closed & {m["id"] for m in p.roadmap}),
             "total": len(p.roadmap),
-            "left_h": {"low": path.low_h, "high": path.high_h, "expected": path.expected_h} if path else None,
+            "left_h": _left(path, actuals) if path else None,
             "critical": path.ids if path else [],
         },
         "milestones": milestones,

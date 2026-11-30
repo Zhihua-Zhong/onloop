@@ -103,3 +103,12 @@ def test_off_and_the_denylist_send_nothing(tmp_path, monkeypatch):
         finally:
             brief.set_denylist([])
         assert texts(led) == [("text.rejected", "text:roadmap")]
+
+
+def test_the_milestones_are_written_in_the_goals_language():
+    """The lead's guided run: a goal in Chinese got Chinese milestones. The prompt says so, so it stays that way."""
+    from onloop import roadmap_gen
+
+    goal = "做一个小型的商品管理网站"  # scan:allow - a goal in another language is the test
+    text = roadmap_gen.prompt(goal, {}, ["builder"], [])
+    assert "in the language the goal is written in" in text and goal in text

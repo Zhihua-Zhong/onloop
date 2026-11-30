@@ -46,8 +46,9 @@ def test_the_project_keys_are_checked_in_plain_sentences(tmp_path):
     (tmp_path / "onloop.yaml").write_text(bad, encoding="utf-8")
     with pytest.raises(project.ProjectError) as e:
         project.load(tmp_path)
-    assert "role `builder`: `template` names a role template (builder, reviewer, tester, writer, or your own)" in str(
-        e.value
+    assert (
+        "role `builder`: `template` names a role template (builder, reviewer, tester, writer, or your own)"
+        in str(e.value)
     )
     assert "milestone m1: `owner` must name a role of the project" in str(e.value)
     assert project.validate({"goal": "two\nlines"}) == [

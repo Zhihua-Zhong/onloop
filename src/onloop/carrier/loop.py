@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .. import events as ev
-from .. import telemetry
+from .. import fsutil, telemetry
 from ..overlay.ledger import Ledger
 from ..supervisor import step
 from . import deliveries as dlv
@@ -45,6 +45,9 @@ from .config import ACTIONS, CarriedRole, CarrierConfig, refuse_shell
 from .stream import usage
 
 HOOK_WAIT_S = 30.0
+ACTIVITY_FILE = (
+    "activity.json"  # the latest tool call of a run, beside the ledger: the project page's live step line
+)
 CORRECTIVE_AFTER_S = 120
 ESCALATE_AFTER_S = 600
 HELD_ESCALATE_S = 1800
@@ -892,6 +895,18 @@ class Carrier:
         def stop_requested() -> str | None:
             return "kill switch" if guards.kill_switch(self.state) else None
 
+        def activity(a: dict[str, Any]) -> None:
+            """The run's latest tool call, for the project page's live step line: a small file beside the ledger
+            (one write per call, never the ledger), replaced at each call."""
+            try:
+                fsutil.write_atomic(
+                    self.state / ACTIVITY_FILE,
+                    json.dumps({"role": role.name, "run": claim.run_id, "at": ev.now_ts(), **a}) + "\n",
+                    newline="\n",
+                )
+            except OSError:
+                pass  # a missed line is not a failed run
+
         def renew() -> None:
             self.beat = self.clock()
             if self.clock() - last_log[0] >= lease.RENEW_LOG_S:
@@ -915,6 +930,7 @@ class Carrier:
                 processing=processing,
                 stop_requested=stop_requested,
                 renew=renew,
+                activity=activity,
             ),
             spawn=self.spawn,
             clock=self.clock,

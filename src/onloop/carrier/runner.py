@@ -50,6 +50,7 @@ class RunHooks:
     processing: Callable[[], None] = lambda: None
     stop_requested: Callable[[], str | None] = lambda: None
     renew: Callable[[], None] = lambda: None
+    activity: Callable[[dict[str, Any]], None] = lambda a: None  # the run's latest tool call, as it happens
 
 
 @dataclass
@@ -154,6 +155,8 @@ def run(
                 break
             if what == "replay":
                 hooks.processing()
+            if what == "tool" and stream.activity is not None:
+                hooks.activity(stream.activity)
             if what == "result" and stdin_open:
                 stdin_open = False
                 try:

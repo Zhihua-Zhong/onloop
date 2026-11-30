@@ -118,7 +118,13 @@ def test_the_wizard_through_the_api(api, tmp_path):
     assert view["milestones"][0]["state"] == "ready" and view["progress"] == {
         "closed": 0,
         "total": 1,
-        "left_h": {"low": 0.6, "high": 1.6, "expected": 1.1},  # PERT: 1.1 h, two sigma each way
+        "left_h": {
+            "low": 0.6,
+            "high": 1.6,
+            "expected": 1.1,
+            "basis": "plan",
+            "from": [],
+        },  # PERT: 1.1 h, 2 sigma each way
         "critical": ["m1"],
     }
 

@@ -161,7 +161,7 @@ function Evidence({ m }: { m: Milestone }) {
   );
 }
 
-const hours = (h: number) => (h < 1 ? `${Math.round(h * 60)} min` : `${Math.round(h * 10) / 10} h`);
+const hours = (h: number) => (h < 1 / 60 ? "under a minute" : h < 1 ? `${Math.round(h * 60)} min` : `${Math.round(h * 10) / 10} h`);
 const range = (lo: number, hi: number) => (lo >= 1 ? `${Math.round(lo * 10) / 10}–${hours(hi)}` : `${hours(lo)}–${hours(hi)}`);
 
 export function ProjectCard({ p, named = true }: { p: ProjectModel; named?: boolean }) {
@@ -178,9 +178,16 @@ export function ProjectCard({ p, named = true }: { p: ProjectModel; named?: bool
             <span className="text-sm text-muted num" data-testid="project-progress">
               {prog.closed} of {prog.total} milestones closed
               {prog.left_h && prog.closed < prog.total && (
-                <Tooltip content={`Expected ${hours(prog.left_h.expected)} of agent work along the longest chain left (${prog.critical.join(" → ")}); the range is two standard deviations either way.`}>
-                  <span> · about {range(prog.left_h.low, prog.left_h.high)} left</span>
-                </Tooltip>
+                <span data-testid="project-left">
+                  {prog.left_h.basis === "actuals" ? (
+                    // learned from what has closed: one figure, and where it comes from
+                    <> · about {hours(prog.left_h.expected)} left, from how long {prog.left_h.from.map((a) => `${a.id} took (${hours(a.took_h)})`).join(", ")}</>
+                  ) : (
+                    <Tooltip content={`The plan's estimate along the longest chain left (${prog.critical.join(" → ")}); it is replaced by what milestones really take once the first closes.`}>
+                      <span> · about {range(prog.left_h.low, prog.left_h.high)} left, by the plan</span>
+                    </Tooltip>
+                  )}
+                </span>
               )}
             </span>
           )}
@@ -243,6 +250,12 @@ export function ProjectCard({ p, named = true }: { p: ProjectModel; named?: bool
                       {stateWords(m, p.driven)}
                       {m.owner && m.state !== "in_flight" && m.state !== "closed" ? ` · ${m.owner}` : ""}
                     </span>
+                    {m.now && (
+                      // what its owner is doing on it right now (CI's live step line), to the role's own page
+                      <a href={href("team", {}, [m.now.role])} className="block text-xs text-work hover:underline" data-testid="milestone-now">
+                        {m.now.words} · {m.now.age_s < 60 ? "just now" : `${Math.round(m.now.age_s / 60)} min ago`}
+                      </a>
+                    )}
                   </span>
                   {/* it looks like a link, so it is one: it opens the evidence (each check as onloop last ran it) */}
                   <button

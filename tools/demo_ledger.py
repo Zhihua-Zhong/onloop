@@ -1309,6 +1309,20 @@ def project(path: pathlib.Path, folder: pathlib.Path, now: str | None = None) ->
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "onloop.yaml").write_text(PROJECT_YAML, encoding="utf-8", newline="\n")
     t0, t1 = _demo_change(folder)  # m1's change, as snapshots: "Show the change" on the project page
+    # the builder's latest tool call on m2, as the carrier writes it: the project page's live step line
+    (folder / ".onloop").mkdir(parents=True, exist_ok=True)
+    (folder / ".onloop" / "activity.json").write_text(
+        json.dumps(
+            {
+                "role": "builder",
+                "run": "run-demo-m2",
+                "at": ev.shift_ts(now, -120),
+                "tool": "Edit",
+                "target": str(folder / "test_overdue.py"),
+            }
+        ),
+        encoding="utf-8",
+    )
 
     def at(minutes: int) -> str:
         return ev.shift_ts(now, -minutes * 60)

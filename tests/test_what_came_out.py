@@ -118,3 +118,84 @@ def test_open_the_folder_opens_that_projects_folder_on_the_persons_click(tmp_pat
     )["project"]["id"]
     assert api.handle(None, "open_folder", {"id": pid}) == {"opened": str(tmp_path / "demo")}
     assert opened == [tmp_path / "demo"]
+
+
+def test_the_live_step_line_and_the_estimate_from_actuals(tmp_path):
+    """Items 10 and 11 of the guided run: what the owner is doing now, from the run's last tool call; and time left
+    learned from what has closed, saying so, rather than the plan's range ("11.8-17.5 h left" after m1 took minutes)."""
+    import json as _json
+
+    from onloop import roadmap as rm
+
+    folder = tmp_path / "p"
+    (folder / ".onloop").mkdir(parents=True)
+    now = "2026-11-30T12:00:00.000Z"
+    (folder / ".onloop" / "activity.json").write_text(
+        _json.dumps(
+            {
+                "role": "builder",
+                "run": "r1",
+                "at": "2026-11-30T11:58:00.000Z",
+                "tool": "Edit",
+                "target": str(folder / "src" / "server.py"),
+            }
+        ),
+        encoding="utf-8",
+    )
+    a = project_view.activity(folder, now)
+    assert a["words"] == "editing src/server.py" and a["role"] == "builder" and 110 < a["age_s"] < 130
+    assert (
+        project_view.activity(folder, "2026-11-30T13:00:00.000Z") is None
+    )  # older than half an hour: not now
+    roadmap = [
+        {
+            "id": "m1",
+            "title": "a",
+            "exit": [],
+            "depends_on": [],
+            "owner": "b",
+            "estimate": {"o": 1, "m": 2, "p": 3},
+        },
+        {
+            "id": "m2",
+            "title": "b",
+            "exit": [],
+            "depends_on": ["m1"],
+            "owner": "b",
+            "estimate": {"o": 1, "m": 2, "p": 3},
+        },
+    ]
+    events = {
+        "m1": [
+            ("milestone.sent", {"at": "2026-11-30T10:00:00.000Z"}),
+            ("milestone.closed", {"at": "2026-11-30T10:06:00.000Z"}),
+        ]
+    }
+    actuals = project_view._actuals(roadmap, events, {"m1"})
+    assert actuals == [{"id": "m1", "took_h": 0.1, "planned_h": 2.0}]
+    left = project_view._left(rm.critical_path(roadmap, {"m1"}), actuals)
+    assert left["basis"] == "actuals" and left["expected"] < 0.2 and left["from"][0]["id"] == "m1"
+    plan = project_view._left(rm.critical_path(roadmap, set()), [])
+    assert plan["basis"] == "plan" and plan["from"] == []
+
+
+def test_a_runs_tool_call_is_its_latest_activity():
+    from onloop.carrier.stream import Stream
+
+    s = Stream()
+    line = {
+        "type": "assistant",
+        "message": {
+            "content": [
+                {"type": "text", "text": "x"},
+                {"type": "tool_use", "name": "Edit", "input": {"file_path": "todo.py"}},
+            ]
+        },
+    }
+    assert s.feed(__import__("json").dumps(line)) == "tool" and s.activity == {
+        "tool": "Edit",
+        "target": "todo.py",
+    }
+    assert (
+        s.feed('{"type": "assistant", "message": {"content": [{"type": "text", "text": "done"}]}}') == "other"
+    )

@@ -36,16 +36,22 @@ test("the wizard: create from the template, pick the team, accept a roadmap, the
   await expect(page.getByTestId("team-result")).toContainText("reviewer: session ready");
   await page.getByTestId("team-next").click();
 
-  await page.getByTestId("goal").fill("add tasks with due dates, list the overdue ones, with tests");
+  // a goal and a title in the person's own language (the lead's guided run, item 12): nothing cut badly at 390 px.
+  // The two lines below are in Chinese on purpose (a small product site; every task with a due date), marked for the scan
+  const goalZh = "做一个小型的商品管理网站：可以添加、编辑、删除和搜索商品，并附带测试"; // scan:allow - a goal in another language is the test
+  const titleZh = "每个任务都可以带一个到期日，并且在列表里按到期日排序显示出来"; // scan:allow - a title in another language is the test
+  await page.getByTestId("goal").fill(goalZh);
   await page.getByTestId("propose").click();
   await expect(page.getByTestId("milestone-edit")).toHaveCount(3);
-  await page.getByLabel("m1 title").fill("every task can carry a due date");
+  await page.getByLabel("m1 title").fill(titleZh);
   await page.getByTestId("accept").click();
 
   await expect(page.getByTestId("view-project")).toBeVisible();
   await expect(page.getByTestId("project-state")).toHaveText(`${name}· not driven`);
   await expect(page.getByTestId("project-progress")).toContainText("0 of 3 milestones closed");
-  await expect(page.getByTestId("milestone").first()).toContainText("every task can carry a due date");
+  await expect(page.getByTestId("milestone").first()).toContainText(titleZh);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await expect(page.getByTestId("project-left")).toContainText("by the plan");
   await expect(page.getByTestId("milestone").first()).toContainText("ready when this project is driven");
   await expect(page.locator('[data-testid="checklist-step"][data-done="1"]')).toHaveCount(3);
   // the switcher names the project being looked at, with its own state: never another's

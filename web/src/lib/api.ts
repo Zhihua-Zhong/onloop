@@ -482,6 +482,7 @@ export interface Milestone extends MilestoneSpec {
   false: { criterion: string; reason: string; message: string }[];
   decisions: { id: string; title: string | null; from: string | null }[];
   evidence?: { at: string; checks: EvidenceCheck[] } | null;
+  now?: { role: string; words: string; at: string; age_s: number } | null;
   change?: { files: { status: "added" | "deleted" | "changed"; path: string }[] } | null;
 }
 export interface FoldersModel { path: string; parent: string | null; folders: { name: string; path: string }[]; more: boolean; places: { label: string; path: string }[] }
@@ -498,7 +499,7 @@ export interface ProjectModel {
   driven?: boolean;
   accepted?: boolean;
   problem?: string;
-  progress?: { closed: number; total: number; left_h: { low: number; high: number; expected: number } | null; critical: string[] };
+  progress?: { closed: number; total: number; left_h: { low: number; high: number; expected: number; basis?: "plan" | "actuals"; from: { id: string; took_h: number; planned_h: number }[] } | null; critical: string[] };
   milestones?: Milestone[];
   in_the_way?: { kind: "decision" | "vacuous" | "check"; milestone: string; title: string; id?: string }[];
   roles?: { name: string; responsibility: string | null; template: string | null }[];

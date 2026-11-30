@@ -26,7 +26,7 @@ from typing import Any
 from . import brief, evidence
 from . import roadmap as rm
 
-PROMPT_VERSION = 2  # 2: a team with a reviewer gets its review on every milestone (the guided run's dry run)
+PROMPT_VERSION = 3  # 2: a reviewer's review on every milestone (the guided run's dry run); 3: titles in the goal's language
 TIMEOUT_S = 180
 
 PROMPT = """You plan software work for onloop, a tool that runs a small team of AI coding agents while a person decides.
@@ -48,6 +48,8 @@ Rules:
 - Dependencies are milestone ids that must close first. No cycles.
 - Estimates are hours of agent work: optimistic o, most likely m, pessimistic p, with o <= m <= p.
 - Use only the technology the project already uses. Do not invent a stack.
+- Write each milestone's title in the language the goal is written in (a goal in Chinese gets Chinese titles); ids,
+  owners, criterion kinds and commands stay as they are.
 Answer with one JSON object and nothing else:
 {{"milestones": [{{"id": "m1", "title": "...", "exit": [{{"kind": "tests", "value": "..."}}], "depends_on": [],
 "owner": "builder", "estimate": {{"o": 1, "m": 2, "p": 4}}}}]}}
