@@ -298,6 +298,7 @@ def build(ledger: Any, now: str, end: str | None = None) -> dict[str, Any]:
         "numbers": numbers,
         "decisions": decisions,
         "unusual": unusual,
+        "held": derive.waits(ledger, end),  # why a role's due work is held back now (decision 0021)
         "lanes": _lanes(ledger, start, end),
     }
 

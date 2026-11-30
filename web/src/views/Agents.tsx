@@ -6,6 +6,7 @@ import { href } from "@/lib/route";
 import { useRoleColor } from "@/lib/useRoleColor";
 import { cn } from "@/lib/utils";
 import { Problem } from "@/components/kit";
+import { HeldLine } from "@/components/Held";
 import { LanesLegend, LanesPicture } from "@/components/Lanes";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, Card, CardContent, CardHeader, CardTitle, Skeleton, StatusDot, type Status } from "@/components/ui/basics";
@@ -59,6 +60,7 @@ function AgentTile({ a }: { a: AgentCard }) {
           <div className="mt-0.5 truncate text-xs text-muted" data-testid="on-now">
             {a.state === "stopped" ? a.words : a.on_now ?? "nothing recorded yet"}
           </div>
+          {a.held && <HeldLine h={a.held} />}
         </div>
         {a.model && <Badge tone="outline">{a.model}</Badge>}
       </div>
@@ -109,13 +111,13 @@ export function AgentsView() {
       {!m && q.error ? (
         <Problem error={q.error} />
       ) : !m ? (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {[1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-40" />
           ))}
         </div>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {m.agents.map((a) => (
             <AgentTile key={a.role} a={a} />
           ))}
@@ -160,6 +162,7 @@ export function AgentDetailView({ role }: { role: string }) {
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
                 <StateLine a={m.card} />
                 <span className="text-sm text-muted" data-testid="on-now">{m.card.state === "stopped" ? m.card.words : m.card.on_now ?? "nothing recorded yet"}</span>
+                {m.card.held && <HeldLine h={m.card.held} />}
               </div>
             </div>
             {m.card.model && <Badge tone="outline">{m.card.model}</Badge>}

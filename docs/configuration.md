@@ -445,6 +445,8 @@ opt-in, or before `onloop carrier start`, the carrier only logs `would.deliver`.
 | `coordinator` | none (escalations go to you) | the carried role escalations are sent to |
 | `wall_per_day` | `4h` | carrier wall time across all roles per day |
 | `message_retention` | `30d` | how long the text onloop stores is kept before only its hash remains |
+| `budget` | the defaults | `drive` makes every role's default 30 runs an hour and 300 a day, to drive a project; a role's own `runs_per_hour` or `runs_per_day` still wins ([decision 0021](decisions/0021-a-wait-is-never-silent.md)) |
+| `run_cap` | none | the cost cap: no new run once this many have started since `onloop carrier start`. The carrier logs `carrier.cap_reached` with the runs by role and status, and alerts you; a run in flight is not cut |
 | `roles.<role>.session_id` | required | the role's existing Claude Code session (a lowercase UUID); onloop adopts it |
 | `roles.<role>.cwd` | required | the folder the session runs in; file tools are confined to it |
 | `roles.<role>.tools` | required | the built-in tools a run may see. **A shell (Bash, PowerShell or any other) is refused**: with a shell named, read-only commands run without the allowlist even under `--restricted`. A future decision will define a safe shell |
@@ -452,7 +454,7 @@ opt-in, or before `onloop carrier start`, the carrier only logs `would.deliver`.
 | `roles.<role>.model` | the CLI's | the model |
 | `roles.<role>.max_turns` | 20 | model turns per run |
 | `roles.<role>.wall`, `silence` | `20m`, `5m` | one run's wall budget, and its longest stretch without output |
-| `roles.<role>.runs_per_hour`, `runs_per_day`, `wall_per_day` | 4, 24, `2h` | the role's budget |
+| `roles.<role>.runs_per_hour`, `runs_per_day`, `wall_per_day` | 4, 24, `2h` (30, 300 with `budget: drive`) | the role's budget |
 | `roles.<role>.opt_in` | none | what onloop may do: `message`, `event`, `corrective`, `dead_waker`, `dead_waker_wake` (which needs `dead_waker`) |
 
 ```yaml

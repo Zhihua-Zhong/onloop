@@ -349,6 +349,9 @@ export interface HomeDecision {
 
 export interface HomeUnusual { id: string; kind: "quiet" | "tokens" | "wait"; role: string; value: number; norm: number; title: string; text: string; at: string }
 
+// why a role's due work is held back now (decision 0021): derive.waits
+export interface Held { role: string; kind: string | null; reason: string; words: string; detail: string; until: string | null; since: string; due: number }
+
 export interface HomeLane { role: string; segments: [string, string, string][]; turns: string[]; turn_count: number }
 
 export interface HomeModel {
@@ -365,6 +368,7 @@ export interface HomeModel {
   };
   decisions: { waiting_on_you: number; oldest_s: number | null; count: number; items: HomeDecision[]; rule_asks: number };
   unusual: HomeUnusual[];
+  held: Held[];
   lanes: { from: string; to: string; lanes: HomeLane[] };
 }
 
@@ -406,6 +410,7 @@ export interface AgentCard {
   command?: string;
   since?: string;
   on_now: string | null;
+  held: Held | null;
   model: string | null;
   turns: number;
   turns_before: number;

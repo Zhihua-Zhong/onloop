@@ -943,6 +943,18 @@ KINDS_11 = {
     "hook.prompt_submit": "prompt submitted",
 }
 
+# The kinds 0.8.0 brings (decision 0021), with no schema change: events the carrier and onloopd's watchdog log (source
+# `carrier`), read by derive.waits and the pages. Why a role's due work waits, the run cap reached, and each verdict of
+# the watchdog.
+KINDS_0021 = {
+    "role.waiting": "role waiting",
+    "carrier.cap_reached": "run cap reached",
+    "watchdog.stalled": "carrier stalled",
+    "watchdog.restarted": "carrier restarted",
+    "watchdog.escalated": "watchdog escalated",
+    "watchdog.unexplained_wait": "unexplained wait",
+}
+
 MIGRATIONS: list[str] = [
     SCHEMA_1,
     SCHEMA_2,

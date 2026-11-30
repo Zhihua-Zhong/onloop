@@ -1234,6 +1234,43 @@ def texts(path: pathlib.Path, now: str | None = None) -> dict[str, str]:
     return out
 
 
+def held(path: pathlib.Path, now: str | None = None) -> None:
+    """A held role, for the 0.8.0 pages' frames and browser tests (decision 0021): a message to the builder is due, and
+    the carrier says why it waits (a usage warning halved its runs, until two hours from now). Off by default, so the
+    demo's other pages and their counts are unchanged."""
+    from onloop.carrier import deliveries
+
+    now = ev.norm_ts(now) if now else ev.now_ts()
+    with Ledger(path) as led:
+        deliveries.create(
+            led,
+            role="builder",
+            kind="message",
+            body="When the save format is settled, add the load path too.",
+            retention_s=86400,
+            author="human",
+            channel="ui",
+            origin="human",
+            source="cli",
+        )
+        until = ev.shift_ts(now, 7200)
+        led.append(
+            {
+                "id": "demo-held-builder",
+                "source": "carrier",
+                "kind": "role.waiting",
+                "subject_ref": "role:builder",
+                "actor": "carrier",
+                "payload": {
+                    "role": "builder",
+                    "reason": f"usage warning: runs halved until {until[11:16]} UTC; budget: 2 of 2 runs in the last hour",
+                    "kind": "usage_throttle",
+                    "until": until,
+                },
+            }
+        )
+
+
 def build(path: pathlib.Path, now: str | None = None) -> str:
     """Write the demo ledger at `path`, which must not exist yet. Returns the `now` it was built against."""
     now = ev.norm_ts(now) if now else ev.now_ts()

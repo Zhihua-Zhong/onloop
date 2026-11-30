@@ -38,7 +38,7 @@ from ..detect import core as detect
 from ..detect import event_fired, no_outcome, pr_expiry, reconcile, same_goal, schedules, wakers
 from ..ingest import github as github_ingest
 from ..overlay.ledger import Ledger
-from . import hook_receiver, jobs, otlp, sessions_route, sources, task_returns, token
+from . import hook_receiver, instance, jobs, otlp, sessions_route, sources, task_returns, token
 from . import server as srv
 from .config import OnloopdConfig
 from .routes import Routes
@@ -335,6 +335,28 @@ def run(cfg: DaemonConfig, *, say: Callable[[str], None] = print) -> int:
         if other and other != os.getpid() and procs.pid_alive(other):
             say(f"onloopd: already running as pid {other} ({pid_path})")
             return 2
+    # one onloopd per ledger from here on, before the ledger is opened: the pid file above is written only once
+    # onloopd is listening, so a second start during the first one's startup is stopped here (decision 0021)
+    held, holder = instance.acquire(state)
+    if held is None:
+        who = f"pid {holder}" if holder else "another process"
+        say(f"onloopd: already running as {who}, still starting or stopping ({state / instance.LOCK_FILE})")
+        return 2
+    try:
+        return _run_locked(cfg, say, host, state, pid_path, stop_path)
+    finally:
+        held.release()
+
+
+def _run_locked(
+    cfg: DaemonConfig,
+    say: Callable[[str], None],
+    host: str,
+    state: pathlib.Path,
+    pid_path: pathlib.Path,
+    stop_path: pathlib.Path,
+) -> int:
+    """`run`, once this process holds the ledger's instance lock."""
     stop_path.unlink(missing_ok=True)
     stopping = threading.Event()
 
@@ -422,21 +444,27 @@ def run(cfg: DaemonConfig, *, say: Callable[[str], None] = print) -> int:
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, name="onloopd-http", daemon=True)
     thread.start()
-    carrier_thread = None
+    dog = None
     if cfg.watch.carrier is not None:
         from ..carrier import loop as carrier_loop
+        from . import watchdog
 
         carrier = carrier_loop.Carrier(ledger, cfg.watch.carrier, state, lock=write_lock, say=say)
         for note in carrier.boot():
             say(f"onloopd: carrier: {note}")
-        carrier_thread = threading.Thread(
-            target=carrier_loop.run_thread,
-            args=(carrier, stopping),
-            kwargs={"say": say},
-            name="onloopd-carrier",
-            daemon=True,
-        )
-        carrier_thread.start()
+
+        def carrier_thread() -> threading.Thread:
+            t = threading.Thread(
+                target=carrier_loop.run_thread,
+                args=(carrier, stopping),
+                kwargs={"say": say},
+                name="onloopd-carrier",
+                daemon=True,
+            )
+            t.start()
+            return t
+
+        dog = watchdog.Watchdog(carrier, write_lock, carrier_thread, say=say)  # starts the thread
     fsutil.write_atomic(pid_path, f"{os.getpid()}\n", newline="\n")
     say(f"onloopd {__version__}: listening on http://{host}:{port}, ledger {cfg.ledger}, pid {os.getpid()}")
     from .. import brief
@@ -468,6 +496,12 @@ def run(cfg: DaemonConfig, *, say: Callable[[str], None] = print) -> int:
                     res = tick(ledger, cfg, ingest_sources)
                     last_tick = ledger.now()
                 smart.tick(last_tick)  # outside the lock: it takes the lock for each of its own writes
+                if dog is not None:
+                    try:
+                        for did in dog.check():  # outside the lock too (decision 0021)
+                            say(f"onloopd: watchdog: {did}")
+                    except Exception as e:  # noqa: BLE001 - the watchdog must not take onloopd down
+                        say(f"onloopd: watchdog: {type(e).__name__}: {e}"[:300])
                 for err in res.errors:
                     say(f"onloopd: ingest: {err}")
                 with write_lock:
@@ -493,8 +527,8 @@ def run(cfg: DaemonConfig, *, say: Callable[[str], None] = print) -> int:
                 stopping.wait(min(0.5, max(0.0, deadline - time.monotonic())))
     finally:
         stopping.set()
-        if carrier_thread is not None:
-            carrier_thread.join(timeout=60)  # a live run is ended by the kill of its job when onloopd exits
+        if dog is not None:
+            dog.thread.join(timeout=60)  # a live run is ended by the kill of its job when onloopd exits
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
@@ -533,6 +567,9 @@ def start_detached(
     old = _read_pid(state / PID_FILE)
     if old and procs.pid_alive(old):
         return 0, f"onloopd is already running as pid {old}"
+    starting = instance.holder(state)
+    if starting and procs.pid_alive(starting) and instance.acquire_probe(state):
+        return 0, f"onloopd is already starting or stopping as pid {starting}"
     log = state / LOG_FILE
     argv = [python, "-m", "onloop", "daemon", "run", "--ledger", str(ledger), *(run_args or [])]
     kw: dict[str, Any] = {

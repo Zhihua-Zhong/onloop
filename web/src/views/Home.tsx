@@ -13,6 +13,7 @@ import { decisionText, useTexts, type TextsModel } from "@/lib/texts";
 import { OptionButtons, Suggested, WrittenMark } from "@/components/Written";
 import { cn } from "@/lib/utils";
 import { Problem } from "@/components/kit";
+import { HeldBack } from "@/components/Held";
 import { LanesLegend, LanesPicture, RangeTabs } from "@/components/Lanes";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -507,6 +508,7 @@ export function HomeView() {
             </div>
           </div>
           <Brief m={m} t={texts} onDecide={decide} />
+          <HeldBack held={m.held ?? []} />
           <Numbers m={m} onWaited={() => document.getElementById("decisions")?.scrollIntoView({ block: "start", behavior: "smooth" })} />
           <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
             <Decisions m={m} t={texts} open={open} setOpen={setOpen} />

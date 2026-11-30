@@ -184,6 +184,7 @@ def cards(
         derive.turns_per_role(ledger, ev.shift_ts(end, -(7 - i) * DAY_S), ev.shift_ts(end, -(6 - i) * DAY_S))
         for i in range(7)
     ]
+    held = {w["role"]: w for w in derive.waits(ledger, end)}
     out = []
     for role in _roles(ledger, ev.shift_ts(end, -2 * WEEK_S), end):
         out.append(
@@ -192,6 +193,7 @@ def cards(
                 "description": (descriptions or {}).get(role),  # onloop.yaml's, as written; never generated
                 **_state(ledger, role, end, working, asks.get(role, 0), role in paused),
                 "on_now": _on_now(ledger, role, end, steps),
+                "held": held.get(role),  # why its due work is held back, when it is (decision 0021)
                 "model": _model(ledger, role, ev.shift_ts(end, -2 * WEEK_S), end),
                 "turns": turns.get(role, 0),
                 "turns_before": turns_before.get(role, 0),

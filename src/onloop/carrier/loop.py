@@ -86,6 +86,27 @@ def _event(kind: str, subject: str, payload: dict, eid: str | None = None, actor
     }
 
 
+def wait_kind(reason: str | None) -> str | None:
+    """A waiting reason's kind, for the pages and the watchdog (decision 0021): only `stalled` is no stated reason."""
+    if reason is None:
+        return None
+    for prefix, kind in (
+        ("usage warning", "usage_throttle"),
+        ("run cap", "run_cap"),
+        ("budget", "budget"),
+        ("held_elsewhere", "held_elsewhere"),
+        ("the agents listing", "listing"),
+        ("the session is leased", "lease"),
+    ):
+        if reason.startswith(prefix):
+            return kind
+    if "logged in" in reason or "auth" in reason:
+        return "not_logged_in"
+    if "observe-only" in reason or "opted" in reason:
+        return "not_opted_in"
+    return "other"
+
+
 def hook_command(state_dir: pathlib.Path, ledger_path: pathlib.Path, role: str, event: str) -> str:
     py = pathlib.Path(sys.executable).as_posix()
     return f'"{py}" -m onloop daemon hook --event {event} --role {role} --ledger "{ledger_path.resolve().as_posix()}"'
@@ -122,7 +143,13 @@ class Carrier:
         self.instance = ""
         self.held_since: dict[str, float] = {}
         self.rate_factor_until: float = 0.0
+        # each role's last logged waiting reason (role.waiting)
+        self._waits: dict[str, str | None] | None = None
         self._last = (wall(), clock())
+        # read by onloopd's watchdog (decision 0021): when the carrier last showed it was alive (a pass began or ended,
+        # or a run in flight renewed its lease, every 30 s), and whose run it is in now
+        self.beat: float = clock()
+        self.running: str | None = None
         self.refused: str | None = None  # the carrier will not act at all (a metered key)
 
     # -- plumbing ---------------------------------------------------------------------------------------------------
@@ -378,6 +405,7 @@ class Carrier:
 
     def tick(self) -> TickReport:
         rep = TickReport()
+        self.beat = self.clock()
         self._sleep_check(rep)
         with self.w() as led:
             now = led.now()
@@ -391,7 +419,78 @@ class Carrier:
                 due = dlv.due(led, role.name, led.now())
             if due:
                 self._act(role, due, rep)
+        self._log_waiting(rep)
+        self.beat = self.clock()
         return rep
+
+    # -- why a role waits (0.8.0, decision 0021) ---------------------------------------------------------------------
+
+    def _log_waiting(self, rep: TickReport) -> None:
+        """Each role whose waiting reason changed since the last one logged: `role.waiting` with the reason, its kind and,
+        when known, until when; a reason of None when it moves again. A wait is never silent (the weekend test: a
+        usage-throttle wait looked, from outside, exactly like a dead carrier)."""
+        with self.w() as led:
+            if self._waits is None:
+                self._waits = {}
+                for r in led.select("SELECT payload FROM events WHERE kind = 'role.waiting' ORDER BY seq"):
+                    p = r["payload"] if isinstance(r["payload"], dict) else json.loads(r["payload"])
+                    self._waits[p["role"]] = p.get("reason")
+            for role in self.cfg.roles:
+                reason = rep.waiting.get(role.name)
+                if reason == self._waits.get(role.name):
+                    continue
+                until = None
+                if reason and reason.startswith("usage warning"):
+                    until = ev.norm_ts(_from_epoch(self.rate_factor_until))
+                led.append(
+                    _event(
+                        "role.waiting",
+                        f"role:{role.name}",
+                        {"role": role.name, "reason": reason, "kind": wait_kind(reason), "until": until},
+                    )
+                )
+                self._waits[role.name] = reason
+
+    def _run_cap(self, led: Ledger) -> str | None:
+        """The cost cap: None while runs since the carrier was last started are under `run_cap`; else the reason, and
+        the report logged once (`carrier.cap_reached`) with an alert for the person."""
+        cap = self.cfg.run_cap
+        if not cap:
+            return None
+        rows = led.select("SELECT max(seq) AS s FROM events WHERE kind = 'carrier.resumed'")
+        since = int(rows[0]["s"] or 0) if rows else 0
+        runs = led.select(
+            "SELECT payload FROM events WHERE kind = 'run.started' AND seq > ? ORDER BY seq", (since,)
+        )
+        if len(runs) < cap:
+            return None
+        why = f"run cap: {len(runs)} of {cap} runs since the carrier was started"
+        eid = f"carrier.cap_reached:{since}"
+        if not led.select("SELECT 1 FROM events WHERE id = ?", (eid,)):
+            ended = led.select("SELECT payload FROM events WHERE kind = 'run.ended' AND seq > ?", (since,))
+            by_role: dict[str, int] = {}
+            for r in runs:
+                p = r["payload"] if isinstance(r["payload"], dict) else json.loads(r["payload"])
+                by_role[p.get("role") or "?"] = by_role.get(p.get("role") or "?", 0) + 1
+            statuses: dict[str, int] = {}
+            for r in ended:
+                p = r["payload"] if isinstance(r["payload"], dict) else json.loads(r["payload"])
+                statuses[p.get("status") or "?"] = statuses.get(p.get("status") or "?", 0) + 1
+            led.append(
+                _event(
+                    "carrier.cap_reached",
+                    "carrier",
+                    {"cap": cap, "runs": len(runs), "by_role": by_role, "statuses": statuses},
+                    eid=eid,
+                )
+            )
+            self._alert(
+                f"cap:{since}",
+                f"the carrier reached its run cap ({cap} runs) and starts no new run; `onloop carrier start` resumes",
+                None,
+                {"cap": cap, "runs": len(runs)},
+            )
+        return why
 
     def _sleep_check(self, rep: TickReport) -> None:
         wall, mono = self.wall(), self.clock()
@@ -647,7 +746,10 @@ class Carrier:
                 return
             st = self._state()
             factor = 0.5 if self.wall() < self.rate_factor_until else 1.0
-            why = guards.budget_left(led, role, self.cfg, led.now(), rate_factor=factor)
+            why = self._run_cap(led) or guards.budget_left(led, role, self.cfg, led.now(), rate_factor=factor)
+            if why and why.startswith("budget") and factor < 1.0:
+                until = ev.norm_ts(_from_epoch(self.rate_factor_until))
+                why = f"usage warning: runs halved until {until[11:16]} UTC; {why}"
         if why:
             rep.waiting[role.name] = why
             return
@@ -698,7 +800,12 @@ class Carrier:
             if started:
                 led.append(started)
         rep.acted.append(claim.run_id)
-        self._run(role, claim, text, argv, rep, step_)
+        self.running = role.name
+        try:
+            self._run(role, claim, text, argv, rep, step_)
+        finally:
+            self.running = None
+            self.beat = self.clock()
 
     def _held(self, role: CarriedRole, ids: list[str], rep: TickReport) -> None:
         first = self.held_since.setdefault(role.session_id, self.clock())
@@ -762,6 +869,7 @@ class Carrier:
             return "kill switch" if guards.kill_switch(self.state) else None
 
         def renew() -> None:
+            self.beat = self.clock()
             if self.clock() - last_log[0] >= lease.RENEW_LOG_S:
                 last_log[0] = self.clock()
                 with self.w() as led:

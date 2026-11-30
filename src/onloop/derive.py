@@ -10,6 +10,7 @@
     merged(ledger, start, end) -> list                     the changes merged in [start, end): Home's Delivered
     hours_waited(ledger, start, end) -> float              each ask's open time in [start, end), summed, in hours
     tokens(ledger, start, end) -> dict[str, int]           tokens of the model requests in [start, end), per role
+    waits(ledger, end) -> list                             why a role's due work is held back now (decision 0021)
 
 Now, Flow, Activity and the map call these and count nothing on their own, so two views never disagree about the
 same thing. `tests/test_agreement.py` holds every view to that on the demo ledger, the generic replay and, on 8793, the
@@ -1269,3 +1270,77 @@ def map_level(ledger: Any, now: str, path: list[str], stuck: dict[str, int] | No
     if len(path) == 2:
         return zoom2(ledger, now, path[0], path[1], stuck)
     raise MapPathError("zoom 3 (a role's turns) and zoom 4 (a turn's tool calls) come with the tool events")
+
+
+# -- why a role's due work is held back (0.8.0, decision 0021) -----------------------------------------------------
+
+HELD_WORDS = {
+    "budget": "its budget",
+    "run_cap": "the run cap",
+    "held_elsewhere": "its session is open in another process",
+    "listing": "the agents listing could not be read",
+    "lease": "its session is leased by another carrier",
+    "not_logged_in": "Claude is not signed in",
+}
+_PER_HOUR = re.compile(r"of (\d+) runs in the last hour")
+
+
+def held_words(kind: str | None, reason: str) -> str:
+    """A waiting reason in a few plain words; the time it lifts, when known, is the page's to add in local time."""
+    if kind == "usage_throttle":
+        n = _PER_HOUR.search(reason)
+        if not n:
+            return "usage warning, runs halved"
+        return f"usage warning, {n.group(1)} run{'' if n.group(1) == '1' else 's'} an hour"
+    if kind in ("budget", "run_cap"):
+        detail = reason.split(": ", 1)[1] if ": " in reason else ""
+        return f"{HELD_WORDS[kind]}, {detail}" if detail else HELD_WORDS[kind]
+    return HELD_WORDS.get(kind or "", reason)
+
+
+_HALVED = re.compile(r"^usage warning: runs halved until \d\d:\d\d UTC; ")
+
+
+def held_detail(reason: str) -> str:
+    """The carrier's reason for the page's tooltip, without a clock time of its own (the page gives `until` in the
+    person's time)."""
+    if _HALVED.match(reason):
+        return "a usage warning halved its runs an hour; " + _HALVED.sub("", reason)
+    return reason
+
+
+def waits(ledger: Any, end: str) -> list[dict[str, Any]]:
+    """Each role whose due work the carrier holds back as of `end`, and why: its last `role.waiting` when that has a
+    reason and a delivery to it is still due. A wait is never silent, and a stale one is never shown."""
+    if not ledger.select("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'deliveries'"):
+        return []
+    last: dict[str, dict[str, Any]] = {}
+    for r in ledger.select(
+        "SELECT payload, ts_system FROM events WHERE kind = 'role.waiting' AND ts_system <= ? ORDER BY seq",
+        (end,),
+    ):
+        p = r["payload"] if isinstance(r["payload"], dict) else json.loads(r["payload"])
+        last[p["role"]] = {**p, "since": r["ts_system"]}
+    out = []
+    for role, p in sorted(last.items()):
+        if not p.get("reason"):
+            continue
+        due = ledger.select(
+            "SELECT count(*) AS n FROM deliveries WHERE to_role = ? AND kind IS NOT NULL AND state = 'created'",
+            (role,),
+        )[0]["n"]
+        if not due:
+            continue
+        out.append(
+            {
+                "role": role,
+                "kind": p.get("kind"),
+                "reason": p["reason"],
+                "words": held_words(p.get("kind"), p["reason"]),
+                "detail": held_detail(p["reason"]),
+                "until": p.get("until"),
+                "since": p["since"],
+                "due": due,
+            }
+        )
+    return out

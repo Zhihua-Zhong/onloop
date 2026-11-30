@@ -65,6 +65,9 @@ def main() -> int:
         # the smart layer's recorded texts (no call to the model); ONLOOP_DEMO_TEXTS=off shows the facts-only pages
         if os.environ.get("ONLOOP_DEMO_TEXTS", "on") != "off":
             demo_ledger.texts(path)
+        # a held role (decision 0021), for the 0.8.0 frames and the held test: ONLOOP_DEMO_HELD=on
+        if os.environ.get("ONLOOP_DEMO_HELD") == "on":
+            demo_ledger.held(path)
         beat = demo_ledger.heartbeat(path, ev.now_ts())
         reader = daemon.LockedReader(path)
         writer_ledger = Ledger(path)

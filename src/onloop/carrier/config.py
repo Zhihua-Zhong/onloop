@@ -5,6 +5,11 @@ action, the carrier only logs what it would deliver.
       claude: claude.cmd            optional: the CLI to run (default: `claude.cmd` on Windows, else `claude`)
       wall_per_day: 4h              optional, default 4h: carrier wall time across all roles per day
       message_retention: 30d        optional, default 30d: how long the text onloop stores is kept
+      budget: drive                 optional (0.8.0): every role's runs, unless the role sets its own: `drive` is 30
+                                    runs an hour and 300 a day (to drive a project), or {runs_per_hour, runs_per_day};
+                                    without it, 4 and 24
+      run_cap: 60                   optional (0.8.0): the cost cap: after this many runs since `onloop carrier
+                                    start`, no new run starts (a live one finishes) and the carrier logs its report
       roles:
         builder:                    a role name: lowercase letters, digits, '_' or '-'
           session_id: <uuid>        the role's existing Claude Code session (adopted); onloop never creates one
@@ -15,8 +20,8 @@ action, the carrier only logs what it would deliver.
           max_turns: 20             optional, default 20 (`--max-turns`)
           wall: 20m                 optional, default 20m: one run's wall budget
           silence: 5m               optional, default 5m: the longest stretch with no output
-          runs_per_hour: 4          optional, default 4
-          runs_per_day: 24          optional, default 24
+          runs_per_hour: 4          optional, default 4 (or the carrier's `budget`)
+          runs_per_day: 24          optional, default 24 (or the carrier's `budget`)
           wall_per_day: 2h          optional, default 2h
           opt_in: [message]         optional, default none: what onloop may do, from `message` (a person's
                                     message), `event` (a waker fired, a handoff), `corrective` (the one corrective
@@ -42,7 +47,11 @@ ACTIONS = ("message", "event", "corrective", "dead_waker", "dead_waker_wake")
 _ROLE = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _TOOL = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\(.*\))?$")
-_TOP = ("claude", "wall_per_day", "message_retention", "roles", "coordinator")
+_TOP = ("claude", "wall_per_day", "message_retention", "roles", "coordinator", "budget", "run_cap")
+# `budget: drive`: what driving a project takes (the 0.8.0 weekend-test spike: the defaults, halved under a usage warning,
+# left a role waiting for an hour after its second run)
+DRIVE = {"runs_per_hour": 30, "runs_per_day": 300}
+DEFAULT_BUDGET = {"runs_per_hour": 4, "runs_per_day": 24}
 _ROLE_KEYS = (
     "session_id",
     "cwd",
@@ -115,6 +124,8 @@ class CarrierConfig:
     wall_per_day_s: int = 4 * 3600
     message_retention_s: int = 30 * 86400
     coordinator: str | None = None
+    # 0.8.0: no new run after this many since `onloop carrier start` (the cost cap)
+    run_cap: int | None = None
 
     def role(self, name: str) -> CarriedRole | None:
         return next((r for r in self.roles if r.name == name), None)
@@ -150,7 +161,9 @@ def _tools(raw: Any, where: str, problems: list[str]) -> tuple[str, ...]:
     return tuple(t.strip() for t in raw)
 
 
-def _role(name: Any, raw: Any, problems: list[str]) -> CarriedRole | None:
+def _role(
+    name: Any, raw: Any, problems: list[str], budget: dict[str, int] = DEFAULT_BUDGET
+) -> CarriedRole | None:
     where = f"carrier.roles.{name}"
     if not isinstance(name, str) or not _ROLE.match(name):
         problems.append(f"carrier.roles: {name!r} is not a role name (lowercase letters, digits, '_' or '-')")
@@ -195,11 +208,42 @@ def _role(name: Any, raw: Any, problems: list[str]) -> CarriedRole | None:
         max_turns=_count(raw.get("max_turns"), 20, f"{where}.max_turns", problems, 200),
         wall_s=_duration(raw.get("wall"), "20m", f"{where}.wall", problems, 30),
         silence_s=_duration(raw.get("silence"), "5m", f"{where}.silence", problems, 10),
-        runs_per_hour=_count(raw.get("runs_per_hour"), 4, f"{where}.runs_per_hour", problems, 1000),
-        runs_per_day=_count(raw.get("runs_per_day"), 24, f"{where}.runs_per_day", problems, 10000),
+        runs_per_hour=_count(
+            raw.get("runs_per_hour"), budget["runs_per_hour"], f"{where}.runs_per_hour", problems, 1000
+        ),
+        runs_per_day=_count(
+            raw.get("runs_per_day"), budget["runs_per_day"], f"{where}.runs_per_day", problems, 10000
+        ),
         wall_per_day_s=_duration(raw.get("wall_per_day"), "2h", f"{where}.wall_per_day", problems, 60),
         opt_in=tuple(sorted(set(opt))),
     )
+
+
+def _budget(raw: Any, problems: list[str]) -> dict[str, int]:
+    """The carrier's `budget:`: `drive`, or {runs_per_hour, runs_per_day}; absent, the defaults."""
+    if raw is None:
+        return dict(DEFAULT_BUDGET)
+    if raw == "drive":
+        return dict(DRIVE)
+    if isinstance(raw, dict) and set(raw) <= set(DRIVE):
+        return {
+            "runs_per_hour": _count(
+                raw.get("runs_per_hour"),
+                DEFAULT_BUDGET["runs_per_hour"],
+                "carrier.budget.runs_per_hour",
+                problems,
+                1000,
+            ),
+            "runs_per_day": _count(
+                raw.get("runs_per_day"),
+                DEFAULT_BUDGET["runs_per_day"],
+                "carrier.budget.runs_per_day",
+                problems,
+                10000,
+            ),
+        }
+    problems.append("carrier.budget must be `drive` or {runs_per_hour, runs_per_day}")
+    return dict(DEFAULT_BUDGET)
 
 
 def parse(raw: Any, problems: list[str]) -> CarrierConfig | None:
@@ -213,7 +257,8 @@ def parse(raw: Any, problems: list[str]) -> CarrierConfig | None:
     if not isinstance(roles_raw, dict):
         problems.append("carrier.roles must be a mapping of role name to its settings")
         roles_raw = {}
-    roles = [r for r in (_role(n, v, problems) for n, v in roles_raw.items()) if r]
+    budget = _budget(raw.get("budget"), problems)
+    roles = [r for r in (_role(n, v, problems, budget) for n, v in roles_raw.items()) if r]
     seen: dict[str, str] = {}
     for r in roles:
         if r.session_id in seen:
@@ -232,6 +277,9 @@ def parse(raw: Any, problems: list[str]) -> CarrierConfig | None:
             raw.get("message_retention"), "30d", "carrier.message_retention", problems, 3600
         ),
         coordinator=coordinator,
+        run_cap=(_count(raw["run_cap"], 0, "carrier.run_cap", problems, 100000) or None)
+        if raw.get("run_cap") is not None
+        else None,
     )
     if claude:
         out = CarrierConfig(**{**out.__dict__, "claude": (claude.strip(),)})
