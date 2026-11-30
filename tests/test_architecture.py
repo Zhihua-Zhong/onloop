@@ -25,6 +25,7 @@ LAYERS = {
         "secure_store",
         "roadmap",
         "yamledit",
+        "registry",
     },
     1: {
         "ledger",
@@ -40,6 +41,7 @@ LAYERS = {
         "overlay",
         "disposition",
         "evidence",
+        "project",
     },
     2: {
         "intake",

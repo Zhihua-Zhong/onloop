@@ -608,6 +608,19 @@ def cmd_slot(args) -> int:
     return 2
 
 
+def _daemon_ledger(args) -> pathlib.Path:
+    """onloopd's ledger (decision 0022): an explicit --ledger or $ONLOOP_LEDGER exactly as before; else the driven
+    project's, from the per-user registry; else .onloop/ledger.db, as before."""
+    import os
+
+    from . import registry
+
+    if getattr(args, "ledger", None) or os.environ.get("ONLOOP_LEDGER"):
+        return _ledger_path(args)
+    entry = registry.driven(registry.path())
+    return registry.ledger_of(entry) if entry else _ledger_path(args)
+
+
 def _ledger_path(args) -> pathlib.Path:
     from .overlay.ledger import default_path
 
@@ -1383,7 +1396,7 @@ def cmd_daemon(args) -> int:
         from .daemon import hook_client
 
         return hook_client.main(args.event, args.role, _ledger_path(args), args.timeout)
-    ledger = _ledger_path(args)
+    ledger = _daemon_ledger(args)
     state = ledger.resolve().parent
     if args.action == "start":
         passed = []

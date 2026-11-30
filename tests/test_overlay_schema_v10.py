@@ -90,3 +90,14 @@ def test_the_kinds_0_8_0_brings_are_the_ocel_event_types_decision_0021_names():
         for k, o in zip(re.findall(r"`([a-z._]+)`", kinds), re.findall(r"`([a-z ]+)`", ocel), strict=True):
             rows[k] = o
     assert rows == schema.KINDS_0021, (rows, schema.KINDS_0021)
+
+
+def test_the_project_kinds_are_the_ocel_event_types_decision_0022_names():
+    adr = (ROOT / "docs" / "decisions" / "0022-project-goal-roadmap-and-the-driven-project.md").read_text(
+        encoding="utf-8"
+    )
+    rows = {}
+    for kinds, ocel in re.findall(r"^\| ((?:`[a-z._]+`(?:, )?)+) \| ((?:`[a-z ]+`(?:, )?)+) \|", adr, re.M):
+        for k, o in zip(re.findall(r"`([a-z._]+)`", kinds), re.findall(r"`([a-z ]+)`", ocel), strict=True):
+            rows[k] = o
+    assert rows == schema.KINDS_0022, (rows, schema.KINDS_0022)

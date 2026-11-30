@@ -955,6 +955,19 @@ KINDS_0021 = {
     "watchdog.unexplained_wait": "unexplained wait",
 }
 
+# The kinds decision 0022 brings, with no schema change: a project created, its roadmap accepted and each role's session
+# created (source `config`, the person acting in the wizard), and the reconcile loop's milestone events (source
+# `carrier`).
+KINDS_0022 = {
+    "project.created": "project created",
+    "roadmap.accepted": "roadmap accepted",
+    "role.session_created": "role session created",
+    "milestone.sent": "milestone sent",
+    "milestone.observed": "milestone observed",
+    "milestone.closed": "milestone closed",
+    "milestone.reopened": "milestone reopened",
+}
+
 MIGRATIONS: list[str] = [
     SCHEMA_1,
     SCHEMA_2,
