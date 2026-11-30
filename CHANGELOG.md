@@ -36,6 +36,7 @@ All notable changes to this project are recorded here. The format follows
   most 3 times in 10 minutes, then it stops and says so), and `onloop daemon stop` stops both. A failed heartbeat
   write, or a failed tick, is logged and counted and never ends onloopd; an atomic write retries the replace while
   another process holds the file open (Windows). Found by the guided run: one PermissionError ended the hub.
+  A client that goes away mid-request (a closed tab, an ended poll) is counted, never logged as a traceback.
 
 - A wait is never silent ([decision 0021](docs/decisions/0021-a-wait-is-never-silent.md)): the carrier logs why a
   role's due work is held back (`role.waiting`), and Home and each agent's card say it in plain words, with what

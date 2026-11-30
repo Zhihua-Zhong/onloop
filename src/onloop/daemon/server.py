@@ -234,6 +234,19 @@ class DaemonServer(http.server.ThreadingHTTPServer):
         self.ui_key = secrets.token_bytes(
             32
         )  # this process's own: a restart makes the page fetch a new token
+        self.disconnects = (
+            0  # clients that went away mid-request (a page closed, a poll or stream ended): counted
+        )
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """A client that went away mid-request (the browser closing a poll or a stream: WinError 10054 and its kin) is
+        counted, not logged: http.server would print a full traceback for each, and a log full of them hides real
+        failures (the guided run's log). Anything else is reported as before."""
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, BrokenPipeError, ConnectionAbortedError)):
+            self.disconnects += 1
+            return
+        super().handle_error(request, client_address)
 
     # -- the page's session (decision 0011) -------------------------------------------------------------------------
 
