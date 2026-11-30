@@ -465,6 +465,7 @@ def _run_locked(
             return t
 
         dog = watchdog.Watchdog(carrier, write_lock, carrier_thread, say=say)  # starts the thread
+    drive_thread = _start_driver(cfg, ledger, write_lock, stopping, say)
     fsutil.write_atomic(pid_path, f"{os.getpid()}\n", newline="\n")
     say(f"onloopd {__version__}: listening on http://{host}:{port}, ledger {cfg.ledger}, pid {os.getpid()}")
     from .. import brief
@@ -528,7 +529,11 @@ def _run_locked(
     finally:
         stopping.set()
         if dog is not None:
-            dog.thread.join(timeout=60)  # a live run is ended by the kill of its job when onloopd exits
+            dog.thread.join(timeout=60)
+        if drive_thread is not None:
+            drive_thread.join(
+                timeout=60
+            )  # a check in flight is ended by its own time limit  # a live run is ended by the kill of its job when onloopd exits
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
@@ -539,6 +544,51 @@ def _run_locked(
             pid_path.unlink(missing_ok=True)
         say("onloopd: stopped")
     return 0
+
+
+def project_folder(ledger_path: pathlib.Path) -> pathlib.Path | None:
+    """The project whose ledger this is (decision 0022): <folder>/.onloop/ledger.db with <folder>/onloop.yaml. None for
+    any other ledger, the dogfood's among them: onloopd then drives no roadmap."""
+    state = ledger_path.resolve().parent
+    folder = state.parent
+    return folder if state.name == ".onloop" and (folder / "onloop.yaml").exists() else None
+
+
+def _start_driver(
+    cfg: DaemonConfig,
+    ledger: Ledger,
+    lock: threading.Lock,
+    stopping: threading.Event,
+    say: Callable[[str], None],
+) -> threading.Thread | None:
+    """The reconcile loop's thread (decision 0022), for a project's ledger with a carrier configured. Its own thread: a
+    check can run for minutes, and onloopd's own tick and heartbeat must not wait on it."""
+    folder = project_folder(cfg.ledger)
+    if folder is None or cfg.watch.carrier is None:
+        return None
+    from .. import drive
+
+    driver = drive.Driver(ledger, folder, lock)
+
+    def loop() -> None:
+        while not stopping.is_set():
+            try:
+                rep = driver.tick()
+                for mid in rep.sent:
+                    say(f"onloopd: drive: sent {mid}")
+                for mid in rep.closed:
+                    say(f"onloopd: drive: {mid} closed on evidence")
+                for mid in rep.reopened:
+                    say(f"onloopd: drive: {mid} reopened")
+                for note in rep.notes:
+                    say(f"onloopd: drive: {note}")
+            except Exception as e:  # noqa: BLE001 - the loop must not take onloopd down
+                say(f"onloopd: drive: {type(e).__name__}: {e}"[:300])
+            stopping.wait(cfg.tick_s)
+
+    t = threading.Thread(target=loop, name="onloopd-drive", daemon=True)
+    t.start()
+    return t
 
 
 def _read_pid(path: pathlib.Path) -> int | None:

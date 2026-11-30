@@ -76,7 +76,9 @@ local project with no GitHub must hold.
      `message` delivery that carries the goal and the milestone;
   3. closes a milestone when every condition is True at the current generation, and reopens it when a later change
      makes one False.
-- It never sends a milestone twice for one generation. Ready work is computed outside the agents, and liveness is
+- It never sends a milestone twice for one generation. A milestone sent 3 times without closing (its owner ended
+  turns that did not meet the criteria) is not sent again: an alert asks the person to look at it (a retry cap, then
+  the person). Ready work is computed outside the agents, and liveness is
   judged from outside (the weekend test's principles).
 
 ### The new event kinds (no schema change), with their OCEL 2.0 event types
