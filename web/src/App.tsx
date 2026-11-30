@@ -391,8 +391,9 @@ function ProjectSwitcher({ onNav }: { onNav?: () => void }) {
       <DropdownMenuTrigger asChild>
         <button type="button" className="mb-3 flex w-full items-center justify-between gap-2 rounded-md border border-line px-2 py-1.5 text-left hover:bg-hover" data-testid="project-switcher">
           <span className="min-w-0">
-            <span className="block truncate text-sm font-medium">{here?.name ?? (l.projects.length ? "No project here" : "No project yet")}</span>
-            <span className="block text-xs text-muted">{here ? status(here) : l.projects.length ? `${l.projects.length} to look at` : "start one"}</span>
+            {/* what these pages show, by name: a project, else the workspace this onloopd observes or drives */}
+            <span className="block truncate text-sm font-medium" data-testid="switcher-name">{here?.name ?? l.own?.name ?? "No project yet"}</span>
+            <span className="block text-xs text-muted">{here ? status(here) : (l.own?.state ?? "start one")}</span>
           </span>
           <ChevronsUpDown className="size-4 shrink-0 text-muted" aria-hidden />
         </button>

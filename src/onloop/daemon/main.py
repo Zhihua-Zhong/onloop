@@ -466,6 +466,7 @@ def _run_locked(
             cfg.fixed,
             claude=cfg.watch.carrier.claude if cfg.watch.carrier is not None else CarrierConfig().claude,
             supervisor=supervisor,
+            own_driven=cfg.watch.carrier is not None,  # its own carrier runs this ledger's roles
         )
         routes.add("/projects/", projects.handle, locked=False)  # it never writes this ledger under its lock
     from .. import email_signin

@@ -76,8 +76,18 @@ class ProjectsAPI:
         reg: pathlib.Path | None = None,
         supervisor: Any = None,
         first_project: bool = True,
+        own_name: str | None = None,
+        own_driven: bool = False,
     ):
         self.ledger_path = ledger_path.resolve()
+        # the workspace this onloopd serves when no project is looked at: the switcher names it, as a workspace
+        # switcher always names the current workspace (never "No project here"). Its folder's name, skipping
+        # `.onloop`; "driven" when this onloopd's own carrier runs its roles, else "observed"
+        state = self.ledger_path.parent
+        self.own_name = (
+            own_name or (state.parent.name if state.name == ".onloop" else state.name) or "this workspace"
+        )
+        self.own_driven = own_driven
         # with nothing driven and none chosen, the pages read the first project (False: this onloopd's own ledger,
         # as the e2e demo serves its demo ledger beside a project it has not set up)
         self.first_project = first_project
@@ -176,6 +186,10 @@ class ProjectsAPI:
             "driven": [] if self.fixed else list(reg.driven),
             "here": here["id"] if here else None,
             "looked_at": looked["id"] if looked else None,
+            # what the pages read when no project is looked at: this onloopd's own ledger, by its name
+            "own": None
+            if looked
+            else {"name": self.own_name, "state": "driven" if self.own_driven else "observed"},
             "fixed": self.fixed,
             "max_driven": registry.MAX_DRIVEN,
             "templates": {  # the wizard's Team step shows these, word for word (team.py): the four and the person's own

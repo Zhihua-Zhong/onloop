@@ -18,6 +18,8 @@ All notable changes to this project are recorded here. The format follows
   - several projects driven at once (up to 3): one hub onloopd on its one port, a supervisor, and a windowless driver
     process per project that a crash in another never stops; "Start driving" and "Stop driving" each ask first;
     looking at a project is read-only. An onloopd started with `--ledger` drives only its own ledger, as before;
+    with no project looked at, the switcher names the workspace the pages show (its folder's name, observed or
+    driven), never "No project here";
   - one budget every driven project shares (`budget.db`, `onloop budget`): runs an hour and a day, a run cap, equal
     shares; a usage warning halves every project's rate, and the overview shows the plan's own seven-day figure.
   - [the guided run](docs/guided-run.md): a one-page start for a first run on the demo project. Its dry run fixed:

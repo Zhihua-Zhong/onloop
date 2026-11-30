@@ -180,7 +180,13 @@ def main() -> int:
         # ONLOOP_DEMO_PROJECT the registry starts empty and the demo ledger is no project's, so Home is as it was
         fake = [sys.executable, str(HERE / "fake_claude.py")]
         projects = project_route.ProjectsAPI(
-            path, fixed=False, reg=reg, claude=fake, first_project=as_project
+            path,
+            fixed=False,
+            reg=reg,
+            claude=fake,
+            first_project=as_project,
+            own_name="demo",  # the demo ledger's workspace (its refs are demo/<n>); its folder is a temporary one
+            own_driven=True,  # its carrier below runs its roles
         )
         # the folder browser shows temporary folders only: never the person's own (the lead's rule)
         pick = tmp / "pick"

@@ -269,3 +269,28 @@ def test_the_folder_browser_lists_folders_only_and_makes_a_new_one(api, tmp_path
     assert e.value.status == 409
     with pytest.raises(WriteRefused):
         api.folders("not/absolute")
+
+
+def test_with_no_project_looked_at_the_switcher_names_the_workspace(tmp_path):
+    """The single-project Home read "No project here · 1 to look at", an empty or broken state at a glance. The listing
+    names what the pages show instead: this onloopd's own ledger by its folder's name, observed or driven."""
+    reg = tmp_path / "p.json"
+    watched = project_route.ProjectsAPI(
+        tmp_path / "shop" / ".onloop" / "ledger.db", fixed=False, reg=reg, first_project=False
+    )
+    assert watched.listing()["own"] == {"name": "shop", "state": "observed"}
+    plain = project_route.ProjectsAPI(
+        tmp_path / "dogfood" / "ledger.db", fixed=True, reg=reg, own_driven=True
+    )
+    assert plain.listing()["own"] == {"name": "dogfood", "state": "driven"}
+    named = project_route.ProjectsAPI(
+        tmp_path / "t" / "ledger.db", fixed=False, reg=reg, own_name="demo", first_project=False
+    )
+    registry.add(
+        reg, tmp_path / "other", "other"
+    )  # a project to look at, not looked at: the workspace is still shown
+    assert named.listing()["own"] == {"name": "demo", "state": "observed"}
+    looked = project_route.ProjectsAPI(
+        tmp_path / "t" / "ledger.db", fixed=False, reg=reg
+    )  # first project looked at
+    assert looked.listing()["own"] is None

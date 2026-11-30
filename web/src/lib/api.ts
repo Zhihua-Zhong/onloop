@@ -465,6 +465,7 @@ export interface ProjectsModel {
   driven: string[];
   here: string | null;
   looked_at?: string | null; // the project these pages are about: chosen, else driven, else the first
+  own?: { name: string; state: "observed" | "driven" } | null; // with no project looked at: this onloopd's own ledger
   fixed: boolean;
   max_driven: number;
   templates: Record<string, { responsibility: string; does?: string; pick?: string; temperament: string; tools: string[]; custom?: boolean }>;
