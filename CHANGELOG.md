@@ -16,6 +16,12 @@ All notable changes to this project are recorded here. The format follows
 - onloopd's watchdog over its carrier: a grace period, a backoff, at most 3 restarts in 10 minutes, then an alert; and
   an alert for a delivery due with no run and no stated reason.
 
+- The secure store for email sign-ins (0.8.0 §5.2, not yet connected to a sign-in): the optional extra
+  `onloop[email]` (keyring, pinned with hashes in `requirements/email-windows.txt`), and `GET /api/secure-store`, a
+  self-check run in onloopd's own process that says in plain words whether this run mode can keep a sign-in. Never plain
+  text: with no secure store, nothing is stored. A token over the Windows Credential Manager's 2,560-byte cap goes to
+  a file encrypted to your Windows logon (DPAPI).
+
 ### Fixed
 
 - A second onloopd on the same ledger is refused from its first moment (`onloopd.lock`), not only once the first is

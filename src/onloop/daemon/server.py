@@ -590,6 +590,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     return
             elif url.path == "/api/heartbeat":
                 body = self._liveness()
+            elif url.path == "/api/secure-store":
+                body = _secure_store(self.server.writer is not None)
             elif url.path == "/api/now":
                 body = views.now(reader, ev.now_ts(), self._heartbeat())
             elif url.path == "/api/home":
@@ -866,3 +868,34 @@ def _int(text: str) -> int:
         return max(0, int(text))
     except (TypeError, ValueError):
         return 0
+
+
+# -- GET /api/secure-store (0.8.0 §5.2): can this process keep a sign-in in the OS secure store? ---------------------
+
+SECURE_STORE_TTL_S = 600.0
+_store_seen: list[
+    Any
+] = []  # [(monotonic time, body)]: the last self-check, so a page load does not write each time
+_store_lock = threading.Lock()
+
+
+def _secure_store(live: bool) -> dict[str, Any]:
+    """The self-check, run in this process (onloopd's own, so it tells the truth about how onloopd runs), at most every
+    10 minutes. A read-only copy (the demo, a frozen ledger) does not check: it never connects email."""
+    if not live:
+        return {
+            "ok": None,
+            "backend": None,
+            "words": "Not checked: this is a read-only copy.",
+            "detail": None,
+        }
+    with _store_lock:
+        if _store_seen and time.monotonic() - _store_seen[0][0] < SECURE_STORE_TTL_S:
+            return dict(_store_seen[0][1])
+        import dataclasses
+
+        from .. import secure_store
+
+        body = {**dataclasses.asdict(secure_store.check()), "checked_at": ev.now_ts()}
+        _store_seen[:] = [(time.monotonic(), body)]
+        return dict(body)
