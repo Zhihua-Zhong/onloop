@@ -287,7 +287,7 @@ export const tasksApi = {
 
 // The page's task writes (decision 0013): evidence from a local user, never an approval. Same rules as a message.
 export async function uiPost(
-  path: "/ui/tasks/resolve" | "/ui/tasks/keep" | "/ui/tasks/withdraw" | "/ui/tasks/tidy" | "/ui/tasks/merge" | "/ui/tasks/unmerge" | "/ui/tasks/keep_apart" | "/ui/ask" | "/ui/visits" | `/ui/projects/${ProjectAction}`,
+  path: "/ui/tasks/resolve" | "/ui/tasks/keep" | "/ui/tasks/withdraw" | "/ui/tasks/tidy" | "/ui/tasks/merge" | "/ui/tasks/unmerge" | "/ui/tasks/keep_apart" | "/ui/ask" | "/ui/visits" | `/ui/projects/${ProjectAction}` | `/ui/notify/${NotifyAction}`,
   body: Record<string, unknown>,
 ): Promise<unknown> {
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -556,6 +556,25 @@ export const projectsApi = {
   overview: () => get<OverviewModel>("/api/overview"),
   list: () => get<ProjectsModel>("/api/projects"),
   project: (id?: string) => get<ProjectModel>(`/api/project${id ? `?id=${encodeURIComponent(id)}` : ""}`),
+};
+
+// The email channel (decision 0023): its state, never a token.
+export type NotifyAction = "begin" | "send-code" | "verify" | "sign-out";
+export interface NotifyModel {
+  channel: "email";
+  state: "no_client" | "signed_out" | "unverified" | "verified" | "read_only";
+  provider?: string;
+  provider_label?: string;
+  address?: string | null;
+  since?: string | null;
+  code_sent?: boolean;
+  last_words?: string | null;
+}
+export interface SecureStoreModel { ok: boolean | null; backend: string | null; words: string; detail: string | null }
+export const notifyApi = {
+  status: () => get<NotifyModel>("/api/notify"),
+  store: () => get<SecureStoreModel>("/api/secure-store"),
+  post: <T = NotifyModel>(action: NotifyAction, body: Record<string, unknown> = {}) => uiPost(`/ui/notify/${action}`, body) as Promise<T>,
 };
 
 export function projectPost<T = unknown>(action: ProjectAction, body: Record<string, unknown>): Promise<T> {

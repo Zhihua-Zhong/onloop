@@ -13,6 +13,7 @@ its routes, the message route the compose box posts to) and the built UI (src/on
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import pathlib
@@ -32,7 +33,7 @@ import demo_ledger  # noqa: E402
 
 from onloop import events as ev  # noqa: E402
 from onloop.daemon import main as daemon  # noqa: E402
-from onloop.daemon import messages_route  # noqa: E402
+from onloop.daemon import messages_route, notify_route  # noqa: E402
 from onloop.daemon import server as srv  # noqa: E402
 from onloop.daemon.routes import Routes  # noqa: E402
 from onloop.daemon.server import WriteRefused  # noqa: E402
@@ -115,6 +116,32 @@ def make_dir(root: pathlib.Path) -> pathlib.Path:
     return tmp
 
 
+def demo_email(ledger, tmp: pathlib.Path, port: int):
+    """The email channel against tools/fake_oauth.py on the loopback address, and a secure store in memory: the demo never
+    reaches a real provider or the computer's own store. ONLOOP_DEMO_EMAIL=no_client shows the page before a client ID."""
+    from onloop import email_signin, secure_store
+
+    kept: dict[str, str] = {}
+    secure_store.put = lambda account, token, state_dir: kept.__setitem__(account, token) or "os_store"
+    secure_store.get = lambda account, state_dir: kept.get(account)
+    secure_store.delete = lambda account, state_dir: kept.pop(account, None) and None
+    secure_store.check = lambda state_dir=None: secure_store.Status(
+        True, "demo.memory", "Sign-ins are kept in memory."
+    )
+    client = None
+    if os.environ.get("ONLOOP_DEMO_EMAIL") != "no_client":
+        spec = importlib.util.spec_from_file_location(
+            "fake_oauth", HERE.parent.parent / "tools" / "fake_oauth.py"
+        )
+        fake_oauth = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fake_oauth)
+        fake = fake_oauth.FakeProvider()
+        fake.start()
+        (tmp / "fake-oauth.url").write_text(fake.base, encoding="utf-8")  # the e2e test reads what was "sent"
+        client = email_signin.Client.from_config({"client_id": "demo-client", "endpoints": fake.endpoints()})
+    return email_signin.Channel(client, ledger, tmp, port)
+
+
 def main() -> int:
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8792
     root = HERE.parent / ".demo"
@@ -183,6 +210,8 @@ def main() -> int:
             projects is not None
         ):  # the wizard's steps and the switch, as onloopd serves them (no restart here)
             routes.add("/projects/", projects.handle, locked=False)
+        channel = demo_email(writer_ledger, tmp, port)  # decision 0023, against the fake provider
+        routes.add("/notify/", notify_route.make(channel), locked=False)
         server = srv.make_server(
             reader,
             port=port,
@@ -194,6 +223,7 @@ def main() -> int:
             asker=demo_ledger.asker(path),  # ⌘K: the recorded answer, never the model
             projects=projects,
         )
+        server.notify = channel
         stop = threading.Event()
 
         def beating() -> None:

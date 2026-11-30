@@ -44,6 +44,7 @@ LAYERS = {
         "disposition",
         "evidence",
         "project",
+        "email_signin",  # the email channel: OAuth with PKCE, the code, the gate (decision 0023)
     },
     2: {
         "intake",

@@ -33,6 +33,7 @@ import { SchedulesView } from "@/views/details/Schedules";
 import { AuditView } from "@/views/details/Audit";
 import { ConversationView } from "@/views/details/Conversation";
 import { DigestView } from "@/views/Digest";
+import { NotificationsView } from "@/views/Notifications";
 import { NewProjectView } from "@/views/NewProject";
 import { ProjectView } from "@/views/Project";
 
@@ -123,6 +124,9 @@ function BellMenu() {
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => (window.location.hash = href("digest").slice(1))} data-testid="bell-digest">
           Morning digest
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => (window.location.hash = href("notifications").slice(1))} data-testid="bell-notifications">
+          Notifications
         </DropdownMenuItem>
         <p className="px-2 pb-1.5 pt-1 text-xs text-muted">Shown here only: nothing is sent to you yet.</p>
       </DropdownMenuContent>
@@ -292,6 +296,7 @@ const DETAIL_LABEL: Record<string, string> = { map: "Map", replay: "Replay", out
 
 function pageOf(view: View): { label: string; interim?: string; details: boolean } {
   if (view === "digest") return { label: "Morning digest", details: false };
+  if (view === "notifications") return { label: "Notifications", details: false };
   if (view === "project" || view === "new") return { label: view === "new" ? "New project" : "Project", details: false };
   const main = MAIN.find((p) => p.view === view);
   if (main) return { label: main.label, interim: main.interim, details: false };
@@ -527,6 +532,7 @@ export default function App() {
               {route.view === "now" && <HomeView />}
               {route.view === "decisions" && <DecisionsView params={route.params} />}
               {route.view === "digest" && <DigestView />}
+              {route.view === "notifications" && <NotificationsView params={route.params} />}
               {route.view === "project" && (route.path[0] ? <ProjectView id={route.path[0]} /> : <NewProjectView params={route.params} />)}
               {route.view === "new" && <NewProjectView params={route.params} />}
               {route.view === "rules" && <RuleAlertsView />}

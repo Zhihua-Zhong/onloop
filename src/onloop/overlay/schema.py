@@ -968,6 +968,17 @@ KINDS_0022 = {
     "milestone.reopened": "milestone reopened",
 }
 
+# The kinds decision 0023 brings, with no schema change: the email channel's sign-in, its verification, and each
+# notification sent or failed (source `config`, subject `notify:email`). Never a token or a code in a payload.
+KINDS_0023 = {
+    "notify.signed_in": "email signed in",
+    "notify.code_sent": "email code sent",
+    "notify.verified": "email verified",
+    "notify.signed_out": "email signed out",
+    "notify.sent": "notification sent",
+    "notify.failed": "notification failed",
+}
+
 MIGRATIONS: list[str] = [
     SCHEMA_1,
     SCHEMA_2,

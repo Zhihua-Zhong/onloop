@@ -101,3 +101,12 @@ def test_the_project_kinds_are_the_ocel_event_types_decision_0022_names():
         for k, o in zip(re.findall(r"`([a-z._]+)`", kinds), re.findall(r"`([a-z ]+)`", ocel), strict=True):
             rows[k] = o
     assert rows == schema.KINDS_0022, (rows, schema.KINDS_0022)
+
+
+def test_the_email_kinds_are_the_ocel_event_types_decision_0023_names():
+    adr = (ROOT / "docs" / "decisions" / "0023-email-sent-as-the-person.md").read_text(encoding="utf-8")
+    rows = {}
+    for kinds, ocel in re.findall(r"^\| ((?:`[a-z._]+`(?:, )?)+) \| ((?:`[a-z ]+`(?:, )?)+) \|", adr, re.M):
+        for k, o in zip(re.findall(r"`([a-z._]+)`", kinds), re.findall(r"`([a-z ]+)`", ocel), strict=True):
+            rows[k] = o
+    assert rows == schema.KINDS_0023, (rows, schema.KINDS_0023)

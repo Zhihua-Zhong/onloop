@@ -143,11 +143,12 @@ test("Audit filters the timeline by kind and by subject, and pages back", async 
   const view = page.getByTestId("view-audit");
   await expect(page.getByTestId("event").first()).toBeVisible();
   await expect(view).toHaveAttribute("data-events", "100");
-  // The heartbeat's pings, one a minute, are one row with their count.
-  const counts = await page.locator('[data-testid="event"]', { hasText: "schedule:onloop-heartbeat" }).evaluateAll((els) => els.map((e) => Number(e.getAttribute("data-count"))));
-  expect(Math.max(...counts)).toBeGreaterThan(1); // folded into one row; how many fit depends on the carrier events around them
   await page.getByTestId("older").click();
   await expect.poll(async () => Number(await view.getAttribute("data-events"))).toBeGreaterThan(100);
+  // The heartbeat's pings, one a minute, are one row with their count. Read after paging back: the newest rows hold
+  // whatever the earlier tests wrote between the pings (a sign-in's events, a message), which splits the folds there.
+  const counts = await page.locator('[data-testid="event"]', { hasText: "schedule:onloop-heartbeat" }).evaluateAll((els) => els.map((e) => Number(e.getAttribute("data-count"))));
+  expect(Math.max(...counts)).toBeGreaterThan(1);
   if (await page.getByRole("button", { name: /^Filters/ }).isVisible()) await page.getByRole("button", { name: /^Filters/ }).click();
   await page.getByLabel("Kind").fill("role.paused");
   await page.getByRole("button", { name: "Filter", exact: true }).click();

@@ -439,6 +439,15 @@ def _run_locked(
             supervisor=supervisor,
         )
         routes.add("/projects/", projects.handle, locked=False)  # it never writes this ledger under its lock
+    from .. import email_signin
+    from . import notify_route
+
+    channel = None
+    if cfg.hub_port is None:  # the person's channel lives with the onloopd that serves the pages
+        channel = email_signin.Channel(
+            email_signin.Client.from_config(cfg.watch.email), ledger, state, 0, write_lock=write_lock
+        )
+        routes.add("/notify/", notify_route.make(channel), locked=False)  # it takes the lock only to log
     secret, warning = token.issue(state, token=cfg.hub_token)
     if warning:
         say(f"onloopd: warning: {warning}")
@@ -478,6 +487,9 @@ def _run_locked(
         thread.start()
         if projects is not None:
             projects.hub_port = port
+        if channel is not None:
+            channel.port = port  # the sign-in's redirect is this port's /oauth/callback
+            server.notify = channel
         if supervisor is not None:
             supervisor.start(port, secret)
     else:

@@ -516,6 +516,29 @@ carrier:
       opt_in: [message, event]
 ```
 
+### Email (0.8.0)
+
+onloop emails the person as themselves, signed in with their own Google account
+([decision 0023](decisions/0023-email-sent-as-the-person.md)). It needs the optional extra (`onloop[email]`, for the
+OS secure store) and a Google OAuth client of the person's own, made once:
+
+1. At console.cloud.google.com, in a project of your own: enable the **Gmail API**.
+2. **Google Auth Platform**: app name `onloop`; audience **External**, status **Testing**, with your address as a test
+   user; data access: the scope `https://www.googleapis.com/auth/gmail.send` only.
+3. **Clients → Create client**: type **Desktop app**. Copy its client ID and client secret. No redirect URI is entered:
+   onloop signs in on its own port's `/oauth/callback`.
+
+```yaml
+email:
+  provider: gmail             # the only one today; Microsoft comes next
+  client_id: 1234-abc.apps.googleusercontent.com
+  client_secret: GOCSPX-...   # a desktop client's "secret" is not one, by Google's own account
+```
+
+Restart onloopd, open **Notifications** (under the bell), sign in, and type the code onloop sends you. While the client
+is in Testing, Google ends the sign-in after 7 days, and you sign in again. Nothing else in `email:` is for people:
+`endpoints:` may replace the provider's URLs with loopback ones only, for tests.
+
 ## Keeping onloopd running on Windows
 
 onloopd is meant to run all the time. On Windows, keep it alive with one Task Scheduler task (decision 0008): two

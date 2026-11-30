@@ -114,7 +114,8 @@ WRITE_PREFIXES = (
     "/v1/",
     "/sessions/",
     "/projects/",
-)  # /v1/, /sessions/: 0019; /projects/: 0022
+    "/notify/",
+)  # /v1/, /sessions/: 0019; /projects/: 0022; /notify/: 0023
 UI_WRITE = "/ui/messages"
 UI_ASK = "/ui/ask"  # ⌘K's question (0.7.0): answered from the facts, or {"off": why} and the page searches
 # the page's task writes (decision 0013), each evidence and none authority: -> the /tasks/ action they become
@@ -129,6 +130,7 @@ UI_TASK_WRITES = {
     "/ui/visits": "visit",
 }
 UI_PROJECTS = "/ui/projects/"  # the wizard and the switcher (decision 0022): -> /projects/<action>
+UI_NOTIFY = "/ui/notify/"  # the Notifications page (decision 0023): -> /notify/<action>
 UI_COOKIE = "onloop_ui"
 UI_MAX_BODY = 64 * 1024
 
@@ -214,6 +216,7 @@ class DaemonServer(http.server.ThreadingHTTPServer):
     ):
         super().__init__(address, _Handler)
         self.projects = projects  # the projects API (decision 0022), None without one
+        self.notify: Any = None  # the email channel (email_signin.Channel, decision 0023), set by onloopd
         self.asker = asker  # ⌘K's question to the smart layer: q -> {answer, cites, ...}, or raises brief.Off
         self._descriptions = (
             descriptions  # each role's description from onloop.yaml, or a function giving them
@@ -342,6 +345,20 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if not head_only:
             self.wfile.write(data)
 
+    def _oauth_callback(self, query: dict[str, list[str]], head_only: bool) -> None:
+        """The browser's return from the email provider's sign-in (decision 0023): finished by the channel, then back
+        to the Notifications page. The page reads what happened from the channel's status, never from the URL."""
+        if self.server.notify is None:
+            self._send_json(404, {"error": "no email channel here"}, head_only)
+            return
+        ok, _ = self.server.notify.callback({k: v[0] for k, v in query.items() if v})
+        self.send_response(303)
+        self.send_header("Location", f"/#/notifications?signin={'ok' if ok else 'failed'}")
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+
     # -- methods -----------------------------------------------------------------------------------------------------
 
     def do_GET(self) -> None:  # noqa: N802 - the http.server naming
@@ -365,7 +382,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         path = urlsplit(self.path).path
         self._write_route = receipts.route_of(path)  # its answer is counted, whatever it is
-        if path == UI_WRITE or path in UI_TASK_WRITES or path == UI_ASK or path.startswith(UI_PROJECTS):
+        if (
+            path == UI_WRITE
+            or path in UI_TASK_WRITES
+            or path == UI_ASK
+            or path.startswith(UI_PROJECTS)
+            or path.startswith(UI_NOTIFY)
+        ):
             self._ui_write(path)
             return
         if self.server.writer is None or not path.startswith(WRITE_PREFIXES):
@@ -492,11 +515,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001 - no answer: the page searches
                 self._send_json(200, {"off": f"onloop could not answer: {type(e).__name__}"})
             return
-        if path.startswith(UI_PROJECTS):
+        if path.startswith(UI_PROJECTS) or path.startswith(UI_NOTIFY):
+            to = (
+                "/projects/" + path[len(UI_PROJECTS) :]
+                if path.startswith(UI_PROJECTS)
+                else "/notify/" + path[len(UI_NOTIFY) :]
+            )
             try:
-                out = self.server.writer.post(
-                    "/projects/" + path[len(UI_PROJECTS) :], body if isinstance(body, dict) else {}
-                )
+                out = self.server.writer.post(to, body if isinstance(body, dict) else {})
             except WriteRefused as e:
                 self._send_json(e.status, {"error": str(e)})
                 return
@@ -600,6 +626,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         query = parse_qs(url.query, keep_blank_values=True)
         flag = query.get("all", ["0"])[0] in ("1", "true")
+        if url.path == "/oauth/callback":
+            self._oauth_callback(query, head_only)
+            return
         reader = self._reader()
         try:
             if url.path == "/health":
@@ -676,6 +705,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     return
             elif url.path == "/api/secure-store":
                 body = _secure_store(self.server.writer is not None)
+            elif url.path == "/api/notify":
+                body = (
+                    self.server.notify.status()
+                    if self.server.notify is not None
+                    else {"channel": "email", "state": "read_only"}
+                )
             elif url.path == "/api/now":
                 body = views.now(reader, ev.now_ts(), self._heartbeat())
             elif url.path == "/api/home":

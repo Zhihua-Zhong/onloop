@@ -26,6 +26,12 @@ All notable changes to this project are recorded here. The format follows
     a failing check, not on an approval later work made older; the proposed roadmap ends each milestone with the
     reviewer's review when the team has one.
 
+- Notifications, by email ([decision 0023](docs/decisions/0023-email-sent-as-the-person.md)): a Notifications page
+  (under the bell) where the person signs in with their own Google account, as a desktop app does (PKCE, the redirect
+  on onloopd's own port, scope `gmail.send` only), and verifies the address with a six-digit code. The sign-in is kept
+  in the OS secure store, never in a file, the ledger or a log; nothing is sent to an unverified address. It waits on
+  the person's Google client ID (`email:` in onloopd.yaml); the tests use a fake provider.
+
 - A wait is never silent ([decision 0021](docs/decisions/0021-a-wait-is-never-silent.md)): the carrier logs why a
   role's due work is held back (`role.waiting`), and Home and each agent's card say it in plain words, with what
   you can do and when it lifts.
