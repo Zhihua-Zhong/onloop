@@ -49,7 +49,7 @@ from typing import Any
 from . import derive
 from . import events as ev
 
-PROMPT_VERSION = "0.7.0-6"
+PROMPT_VERSION = "0.8.0-1"  # 0.8.0-1: a project-wide wait (project_wait) leads the brief
 KINDS = ("brief", "decisions", "merges")
 CAPS = {"brief": 8, "decisions": 20, "merges": 6}  # calls per kind per day (plan, section 3)
 MODELS = {"brief": "sonnet", "decisions": "sonnet", "merges": "sonnet"}
@@ -191,7 +191,23 @@ def facts(ledger: Any, now: str, end: str | None = None) -> dict[str, Any]:
             {"title": derive.coarse_text(u["title"]), "detail": derive.coarse_text(u["text"])}
             for u in h["unusual"][:5]
         ],
+        # a wait across the whole project (the run cap, the plan near its limit): the brief says it first, in these
+        # words, as the facts-only brief does (home._brief); it explains every role's quiet, so it is never "unusual"
+        "project_wait": next(
+            (
+                f"{w['words'][:1].upper()}{w['words'][1:]}."
+                for w in h["held"]
+                if w.get("kind") in PROJECT_WIDE
+            ),
+            None,
+        ),
     }
+
+
+# the waits that hold the whole project, not one role (home._unusual and home._brief read them the same way)
+PROJECT_WIDE = ("global_budget", "usage_throttle")
+# the words that make a sentence about the project-wide wait: one of them in the wait must be in the brief's first
+_WAIT_WORDS = ("paused", "limit", "budget", "share", "cap")
 
 
 def facts_hash(f: dict[str, Any]) -> str:
@@ -222,7 +238,9 @@ _RULES = (
 
 _ASK = {
     "brief": (
-        "Write today's brief: 2 or 3 sentences for the person, most important first: what waits on them (name the first "
+        "Write today's brief: 2 or 3 sentences for the person, most important first. When project_wait is given, the "
+        "first sentence says it, in its words (work across the whole project waits, and what the person can do about "
+        "it); it explains why roles are quiet, so never call that quiet unusual. Then what waits on them (name the first "
         "decision in plain words), how the week went against the week before when given, and the most unusual thing if "
         'any. JSON: {"sentences": [{"text": "...", "about": "<a decision id or null>"}]}'
     ),
@@ -369,6 +387,10 @@ def check(kind: str, output: Any, f: dict[str, Any]) -> list[str]:
         bad = _prose_numbers_ok([s["text"] for s in items], f)
         if bad:
             problems.append(bad)
+        wait = (f.get("project_wait") or "").lower()
+        keys = [w for w in _WAIT_WORDS if re.search(rf"\b{w}\b", wait)]
+        if keys and not any(re.search(rf"\b{w}", items[0]["text"].lower()) for w in keys):
+            problems.append("the first sentence does not say the project-wide wait")
     elif kind == "decisions":
         items = output["decisions"]
         if not isinstance(items, list):

@@ -352,3 +352,54 @@ def test_smart_denylist_is_a_key_of_onloopd_yaml(tmp_path):
     p = tmp_path / "onloopd.yaml"
     p.write_text("smart_denylist: C:/somewhere/denylist.txt\n", encoding="utf-8")
     assert config.load(p).smart_denylist == ("C:/somewhere/denylist.txt",)
+
+
+CAP_WAIT = {
+    "role": "builder",
+    "kind": "global_budget",
+    "reason": "global run cap: the cap of 12 runs across your projects is reached",
+    "words": "work is paused: the run cap of 12 across your projects is reached; raise it to go on",
+    "detail": None,
+    "until": None,
+    "since": NOW,
+}
+
+
+def test_a_project_wide_wait_leads_the_brief(led, monkeypatch):
+    """The guided run: the written brief called the run cap's quiet "unusual" and never said work was paused. The wait
+    is a fact of its own, the prompt asks for it first, and a brief that does not open with it is not taken."""
+    from onloop import derive
+
+    assert brief.facts(led, NOW)["project_wait"] is None  # the demo has none
+    monkeypatch.setattr(derive, "waits", lambda ledger, end: [CAP_WAIT])
+    f = brief.facts(led, NOW)
+    assert (
+        f["project_wait"]
+        == "Work is paused: the run cap of 12 across your projects is reached; raise it to go on."
+    )
+    assert not any("quiet" in u["title"] for u in f["unusual"])  # the wait explains every quiet
+    p = brief.prompt("brief", f)
+    assert "When project_wait is given, the first sentence says it" in p and f["project_wait"] in p
+    # hand-written answers over these facts (not recordings): the check, not the model, is what is tested here
+    rest = recorded("brief")["sentences"][:2]
+    assert brief.check("brief", {"sentences": rest}, f) == [
+        "the first sentence does not say the project-wide wait"
+    ]
+    lead = {
+        "text": "Work is paused because the run cap of 12 across your projects is reached; raise it to go on.",
+        "about": None,
+    }
+    assert brief.check("brief", {"sentences": [lead, *rest]}, f) == []
+    # a role's own wait is not the project's: it never has to lead
+    monkeypatch.setattr(
+        derive,
+        "waits",
+        lambda ledger, end: [
+            {
+                **CAP_WAIT,
+                "kind": "budget",
+                "words": "it has used its run time for today; it goes on by itself",
+            }
+        ],
+    )
+    assert brief.facts(led, NOW)["project_wait"] is None
