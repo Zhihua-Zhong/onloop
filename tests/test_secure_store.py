@@ -11,6 +11,8 @@ from keyring.backends import fail  # noqa: E402
 
 from onloop import secure_store  # noqa: E402
 
+ACCOUNT = "person@example.test"  # scan:allow - a reserved test domain (RFC 2606); no such mailbox exists
+
 
 class Memory(KeyringBackend):
     priority = 1
@@ -68,7 +70,7 @@ def test_no_store_and_plain_text_are_refused_in_plain_words(use):
     st = secure_store.check()
     assert not st.ok and st.words == secure_store.NO_STORE_WORDS and "keyrings.alt" in st.detail
     with pytest.raises(secure_store.NoStore):
-        secure_store.put("person@example.test", "t", None)
+        secure_store.put(ACCOUNT, "t", None)
 
 
 def test_a_store_this_run_mode_cannot_reach_is_said_so(use):
@@ -79,28 +81,26 @@ def test_a_store_this_run_mode_cannot_reach_is_said_so(use):
 
 def test_a_token_goes_to_the_store_one_entry_per_account(use, tmp_path):
     mem = use(Memory())
-    assert secure_store.put("person@example.test", "refresh-1", tmp_path) == "os_store"
-    assert mem.items == {("onloop", "email:person@example.test"): "refresh-1"}
-    assert secure_store.get("person@example.test", tmp_path) == "refresh-1"
-    secure_store.delete("person@example.test", tmp_path)
-    assert mem.items == {} and secure_store.get("person@example.test", tmp_path) is None
+    assert secure_store.put(ACCOUNT, "refresh-1", tmp_path) == "os_store"
+    assert mem.items == {("onloop", f"email:{ACCOUNT}"): "refresh-1"}
+    assert secure_store.get(ACCOUNT, tmp_path) == "refresh-1"
+    secure_store.delete(ACCOUNT, tmp_path)
+    assert mem.items == {} and secure_store.get(ACCOUNT, tmp_path) is None
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the Credential Manager cap and DPAPI are Windows only")
 def test_a_token_over_the_credential_managers_cap_goes_to_a_dpapi_file_never_plain_text(use, tmp_path):
     mem = use(Memory())
     big = "r" * 1281  # 2,562 bytes in UTF-16: one over the cap
-    assert secure_store.put("person@example.test", big, tmp_path) == "dpapi_file"
+    assert secure_store.put(ACCOUNT, big, tmp_path) == "dpapi_file"
     assert mem.items == {}
     files = list((tmp_path / secure_store.SECRETS_DIR).iterdir())
     assert len(files) == 1 and big.encode() not in files[0].read_bytes()  # encrypted, not the token
     assert "person" not in files[0].name  # the file name does not carry the account
-    assert secure_store.get("person@example.test", tmp_path) == big
-    assert (
-        secure_store.put("person@example.test", "r" * 1280, tmp_path) == "os_store"
-    )  # at the cap: the store
+    assert secure_store.get(ACCOUNT, tmp_path) == big
+    assert secure_store.put(ACCOUNT, "r" * 1280, tmp_path) == "os_store"  # at the cap: the store
     assert not files[0].exists()
-    secure_store.delete("person@example.test", tmp_path)
+    secure_store.delete(ACCOUNT, tmp_path)
     assert mem.items == {}
 
 
