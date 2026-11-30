@@ -21,6 +21,7 @@ LAYERS = {
         "localday",
         "plaintext",
         "telemetry",
+        "templates",  # data: the starter projects (templates/projects/), which import nothing of onloop
         "dpapi",
         "secure_store",
         "roadmap",
@@ -60,6 +61,7 @@ LAYERS = {
         "home",
         "decisions",
         "agents",
+        "wizard",
         "timeline_page",
     },
     3: {

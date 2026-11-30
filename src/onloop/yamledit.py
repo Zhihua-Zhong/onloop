@@ -93,8 +93,9 @@ def _is_scalar(value: Any) -> bool:
 
 def _set(text: str, path: list[str], value: Any) -> str:
     root = yaml.compose(text) if text.strip() else None
-    if root is None:
-        return _block(path[0], value if len(path) == 1 else _nest(path[1:], value), 0)
+    if root is None:  # an empty file, or comments only: they stay, and the key goes after them
+        lead = text if not text or text.endswith("\n") else text + "\n"
+        return lead + _block(path[0], value if len(path) == 1 else _nest(path[1:], value), 0)
     node, parent, key_node = _node_at(root, path)
     if node is not None:
         if isinstance(node, yaml.ScalarNode) and _is_scalar(value) and "\n" not in str(value):

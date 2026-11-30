@@ -97,6 +97,7 @@ def test_a_new_nested_key_and_an_empty_file():
     out = yamledit.edit(TEXT, ["budget", "per_milestone", "runs"], 20)
     assert yaml.safe_load(out)["budget"] == {"per_milestone": {"runs": 20}}
     assert yaml.safe_load(yamledit.edit("", ["name"], "demo")) == {"name": "demo"}
+    assert yamledit.edit("# only a comment", ["name"], "demo") == "# only a comment\nname: demo\n"
 
 
 def test_the_repos_own_template_keeps_every_comment_through_edits():

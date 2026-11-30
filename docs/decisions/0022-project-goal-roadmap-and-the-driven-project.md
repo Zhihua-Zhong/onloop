@@ -86,8 +86,8 @@ local project with no GitHub must hold.
 | `project.created`, `roadmap.accepted`, `role.session_created` | `project created`, `roadmap accepted`, `role session created` |
 | `milestone.sent`, `milestone.observed`, `milestone.closed`, `milestone.reopened` | `milestone sent`, `milestone observed`, `milestone closed`, `milestone reopened` |
 
-Source `config` for the first three, written by onloopd when the person acts in the wizard. Source `carrier` for the
-milestone events, written by the reconcile loop. `not_driven` is a `role.waiting` kind (decision 0021).
+`project.created` and `roadmap.accepted` are the person's own actions in the wizard: source `ui` (`cli` when typed).
+`role.session_created` and the milestone events are onloop's: source `carrier`. `not_driven` is a `role.waiting` kind (decision 0021).
 
 ## Consequences
 
