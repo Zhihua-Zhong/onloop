@@ -97,8 +97,11 @@ def _numbers(ledger: Any, start: str, end: str, young: bool) -> dict[str, Any]:
     before = ev.shift_ts(start, -WEEK_S)
     days = _days(end)
     roadmap = bool(ledger.select("SELECT 1 FROM events WHERE kind = 'roadmap.accepted' LIMIT 1"))
-    merged = derive.merged(ledger, start, end) + _closed(ledger, start, end)
-    merged_before = derive.merged(ledger, before, start) + _closed(ledger, before, start)
+    # one unit, never both summed: merges where a code host's merges are read, else milestones closed on evidence
+    by_merge = bool(ledger.select("SELECT 1 FROM events WHERE kind = 'pr.merged' LIMIT 1")) or not roadmap
+    count = derive.merged if by_merge else _closed
+    merged = count(ledger, start, end)
+    merged_before = count(ledger, before, start)
     waited = derive.hours_waited(ledger, start, end)
     waited_before = derive.hours_waited(ledger, before, start)
     tok = sum(derive.tokens(ledger, start, end).values())

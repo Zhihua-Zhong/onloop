@@ -327,3 +327,23 @@ def test_a_held_role_is_never_unusual_and_the_brief_says_the_wait_first(tmp_path
         cap,
     )
     assert facts[0] == "Work is paused: the run cap of 12 across your projects is reached; raise it to go on."
+
+
+def test_merges_and_milestones_are_never_summed(tmp_path):
+    """A project with a code host's merges counts merges ("8 changes merged" had added a closed milestone to 7)."""
+    with Ledger(tmp_path / "l.db", clock=lambda: NOW) as led:
+        led.append(
+            {"id": "acc", "source": "ui", "kind": "roadmap.accepted", "subject_ref": "project", "payload": {}}
+        )
+        _merge(led, "m-1", "pr#1", ev.shift_ts(NOW, -3600))
+        led.append(
+            {
+                "id": "c1",
+                "source": "carrier",
+                "kind": "milestone.closed",
+                "subject_ref": "milestone:m1",
+                "payload": {"milestone": "m1"},
+            }
+        )
+        d = home.build(led, ev.shift_ts(NOW, 60))["numbers"]["delivered"]
+    assert d["value"] == 1 and d["unit"] == "change" and d["items"][0]["ref"] == "pr#1"

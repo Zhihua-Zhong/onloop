@@ -1327,7 +1327,7 @@ def project(path: pathlib.Path, folder: pathlib.Path, now: str | None = None) ->
     def at(minutes: int) -> str:
         return ev.shift_ts(now, -minutes * 60)
 
-    def cond(criterion: str, status: str, reason: str, message: str) -> dict[str, Any]:
+    def cond(criterion: str, status: str, reason: str, message: str, ago: int = 5) -> dict[str, Any]:
         return {
             "type": "TestsPassing" if criterion.startswith("tests") else "ReviewApproved",
             "criterion": criterion,
@@ -1335,7 +1335,7 @@ def project(path: pathlib.Path, folder: pathlib.Path, now: str | None = None) ->
             "reason": reason,
             "message": message,
             "observed_generation": "g2",
-            "last_observed": at(5),
+            "last_observed": at(ago),  # m1's closing observation: at its close
         }
 
     rows = [
@@ -1399,8 +1399,9 @@ def project(path: pathlib.Path, folder: pathlib.Path, now: str | None = None) ->
                         "True",
                         "CommandSucceeded",
                         "exit 0 in 0.4 s: Ran 1 test in 0.001s | OK",
+                        120,
                     ),
-                    cond("review: reviewer", "True", "Approved", "reviewer approved"),
+                    cond("review: reviewer", "True", "Approved", "reviewer approved", 120),
                 ],
             },
             120,
