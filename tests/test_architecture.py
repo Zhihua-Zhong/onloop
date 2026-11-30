@@ -63,6 +63,7 @@ LAYERS = {
         "agents",
         "wizard",
         "timeline_page",
+        "project_view",
     },
     3: {
         "supervisor",

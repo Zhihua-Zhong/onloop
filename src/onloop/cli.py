@@ -608,6 +608,34 @@ def cmd_slot(args) -> int:
     return 2
 
 
+def _fixed_ledger(args) -> bool:
+    """onloopd was given its ledger (--ledger or $ONLOOP_LEDGER): it never switches projects (decision 0022)."""
+    import os
+
+    return bool(getattr(args, "ledger", None) or os.environ.get("ONLOOP_LEDGER"))
+
+
+def _after_switch(args, state: pathlib.Path, code: int) -> int:
+    """onloopd stopped for a switch (the page's "Drive this project instead"): start it again, in the background, on
+    the newly driven project's ledger, with the same port, host and tick. Nothing happens for any other stop."""
+    from .daemon import main as daemon
+    from .daemon import project_route
+
+    switch = state / project_route.SWITCH_FILE
+    if code != 0 or not switch.exists() or _fixed_ledger(args):
+        return code
+    switch.unlink(missing_ok=True)
+    passed = []
+    for flag, value in (("--port", args.port), ("--host", args.host)):
+        if value is not None:
+            passed += [flag, str(value)]
+    passed += ["--tick", str(args.tick)]
+    new_ledger = _daemon_ledger(args)
+    started, message = daemon.start_detached(new_ledger, passed)
+    (_say if started == 0 else _err)(f"onloopd: switched projects: {message}")
+    return started
+
+
 def _daemon_ledger(args) -> pathlib.Path:
     """onloopd's ledger (decision 0022): an explicit --ledger or $ONLOOP_LEDGER exactly as before; else the driven
     project's, from the per-user registry; else .onloop/ledger.db, as before."""
@@ -1430,14 +1458,16 @@ def cmd_daemon(args) -> int:
             port=args.port if args.port is not None else (watch.port or daemon_server.DEFAULT_PORT),
             host=args.host or daemon_server.HOST,
             tick_s=args.tick,
+            fixed=_fixed_ledger(args),
         )
         try:
-            return daemon.run(
+            code = daemon.run(
                 cfg, say=lambda m: print(m, flush=True)
             )  # a redirected log shows each line at once
         except daemon_server.NotLoopback as e:
             _err(f"onloop: {e}")
             return 2
+        return _after_switch(args, state, code)
     if args.action == "stop":
         code, message = daemon.request_stop(state, timeout_s=args.timeout)
         (_say if code in (0, 1) else _err)(message)

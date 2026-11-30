@@ -113,7 +113,8 @@ WRITE_PREFIXES = (
     "/tasks/",
     "/v1/",
     "/sessions/",
-)  # /v1/, /sessions/: 0019
+    "/projects/",
+)  # /v1/, /sessions/: 0019; /projects/: 0022
 UI_WRITE = "/ui/messages"
 UI_ASK = "/ui/ask"  # ⌘K's question (0.7.0): answered from the facts, or {"off": why} and the page searches
 # the page's task writes (decision 0013), each evidence and none authority: -> the /tasks/ action they become
@@ -127,6 +128,7 @@ UI_TASK_WRITES = {
     "/ui/tasks/keep_apart": "keep_apart",
     "/ui/visits": "visit",
 }
+UI_PROJECTS = "/ui/projects/"  # the wizard and the switcher (decision 0022): -> /projects/<action>
 UI_COOKIE = "onloop_ui"
 UI_MAX_BODY = 64 * 1024
 
@@ -208,8 +210,10 @@ class DaemonServer(http.server.ThreadingHTTPServer):
         tick_s: float = 10.0,
         descriptions: Any = None,
         asker: Any = None,
+        projects: Any = None,
     ):
         super().__init__(address, _Handler)
+        self.projects = projects  # the projects API (decision 0022), None without one
         self.asker = asker  # ⌘K's question to the smart layer: q -> {answer, cites, ...}, or raises brief.Off
         self._descriptions = (
             descriptions  # each role's description from onloop.yaml, or a function giving them
@@ -278,6 +282,7 @@ def make_server(
     tick_s: float = 10.0,
     descriptions: Any = None,
     asker: Any = None,
+    projects: Any = None,
 ) -> DaemonServer:
     """A server on the loopback address; `port=0` picks a free one. Any other host is refused before binding.
     Without both a writer and a token, every POST is 405."""
@@ -286,7 +291,17 @@ def make_server(
     host = check_host(host)
     try:
         return DaemonServer(
-            (host, port), reader, writer, token, heartbeat, ui_dir, carrier, tick_s, descriptions, asker
+            (host, port),
+            reader,
+            writer,
+            token,
+            heartbeat,
+            ui_dir,
+            carrier,
+            tick_s,
+            descriptions,
+            asker,
+            projects,
         )
     except OSError as e:
         if e.errno in _IN_USE or getattr(e, "winerror", None) in _IN_USE:
@@ -350,7 +365,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         path = urlsplit(self.path).path
         self._write_route = receipts.route_of(path)  # its answer is counted, whatever it is
-        if path == UI_WRITE or path in UI_TASK_WRITES or path == UI_ASK:
+        if path == UI_WRITE or path in UI_TASK_WRITES or path == UI_ASK or path.startswith(UI_PROJECTS):
             self._ui_write(path)
             return
         if self.server.writer is None or not path.startswith(WRITE_PREFIXES):
@@ -468,6 +483,19 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 self._send_json(200, {"off": str(e)})
             except Exception as e:  # noqa: BLE001 - no answer: the page searches
                 self._send_json(200, {"off": f"onloop could not answer: {type(e).__name__}"})
+            return
+        if path.startswith(UI_PROJECTS):
+            try:
+                out = self.server.writer.post(
+                    "/projects/" + path[len(UI_PROJECTS) :], body if isinstance(body, dict) else {}
+                )
+            except WriteRefused as e:
+                self._send_json(e.status, {"error": str(e)})
+                return
+            except Exception as e:  # noqa: BLE001 - a failed write is a 500 with its reason
+                self._send_json(500, {"error": f"{type(e).__name__}: {e}"[:300]})
+                return
+            self._send_json(200, out)
             return
         if path in UI_TASK_WRITES:
             if not isinstance(body, dict):
@@ -590,6 +618,20 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     return
             elif url.path == "/api/heartbeat":
                 body = self._liveness()
+            elif url.path == "/api/projects":
+                body = (
+                    self.server.projects.listing()
+                    if self.server.projects
+                    else {"projects": [], "fixed": True}
+                )
+            elif url.path == "/api/project":
+                pid = (query.get("id") or [None])[0]
+                body = self.server.projects.view(reader, pid) if self.server.projects else None
+                if body is None:
+                    self._send_json(
+                        404, {"error": "no such project: this ledger is not a registered project"}, head_only
+                    )
+                    return
             elif url.path == "/api/secure-store":
                 body = _secure_store(self.server.writer is not None)
             elif url.path == "/api/now":

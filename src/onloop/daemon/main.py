@@ -80,6 +80,9 @@ class DaemonConfig:
     detectors: list[tuple[str, Any]] | None = None  # for tests: in place of DETECTORS
     probes: dict[str, Any] | None = None  # for tests: in place of the default waker probes
     adapters: dict[str, Any] | None = None  # for tests: in place of the adapters onloopd.yaml declares
+    # started with --ledger or $ONLOOP_LEDGER (decision 0022): it never switches projects. Only `onloop daemon run`
+    # with neither, on the registry's driven project, sets this False
+    fixed: bool = True
 
     @property
     def state_dir(self) -> pathlib.Path:
@@ -415,6 +418,15 @@ def _run_locked(
         from . import messages_route
 
         routes.add("/messages/", messages_route.make(cfg.watch.carrier.message_retention_s))
+    from . import project_route
+
+    projects = project_route.ProjectsAPI(
+        cfg.ledger,
+        cfg.fixed,
+        claude=cfg.watch.carrier.claude if cfg.watch.carrier is not None else CarrierConfig().claude,
+        stop=lambda: fsutil.write_atomic(stop_path, f"{os.getpid()}\n", newline="\n"),
+    )
+    routes.add("/projects/", projects.handle, locked=False)  # it never writes this ledger under its lock
     secret, warning = token.issue(state)
     if warning:
         say(f"onloopd: warning: {warning}")
@@ -435,6 +447,7 @@ def _run_locked(
                 cfg.watch.carrier.claude if cfg.watch.carrier is not None else CarrierConfig().claude,
                 cfg.watch.smart,
             ),
+            projects=projects,
         )
     except srv.PortInUse as e:
         say(f"onloopd: does not start: {e}")

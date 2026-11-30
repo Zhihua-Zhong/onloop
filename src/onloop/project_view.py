@@ -1,0 +1,215 @@
+"""GET /api/project (0.8.0, decision 0022): a project's Home, outcome first. How far from the goal, what is in the way,
+and the first-project checklist. Reads the ledger and onloop.yaml only; runs nothing (the loop observes, this reads
+what it logged).
+
+    build(ledger, folder, now, driven) -> dict
+"""
+
+from __future__ import annotations
+
+import json
+import pathlib
+from typing import Any
+
+from . import derive
+from . import project as proj
+from . import roadmap as rm
+
+CHECKLIST = [
+    {
+        "key": "created",
+        "title": "Create or import a project",
+        "do": "Pick a folder, or start from the demo template.",
+        "see": "onloop says what it found first: the language, the test command, CI and git.",
+        "alone": "With Claude Desktop alone you describe the project again in each chat.",
+    },
+    {
+        "key": "roadmap",
+        "title": "Set the goal and accept the roadmap",
+        "do": "Write the goal in one sentence, edit the proposed milestones, accept them.",
+        "see": "Milestones with checks onloop runs itself, and a range for how long it may take.",
+        "alone": "With Claude Desktop alone the plan lives in a chat, and done is the agent's word.",
+    },
+    {
+        "key": "team",
+        "title": "Pick the team",
+        "do": "Choose the roles; onloop creates a Claude Code session for each.",
+        "see": "Each role with what it is responsible for, ready to take work.",
+        "alone": "With Claude Desktop alone one agent plays every part in one chat.",
+    },
+    {
+        "key": "handoff",
+        "title": "See the first hand-off",
+        "do": "Nothing: onloop sends the first milestone to its owner.",
+        "see": "The owner hands its change to the reviewer, with no message from you.",
+        "alone": "With Claude Desktop alone you carry each step to the next yourself.",
+    },
+    {
+        "key": "closed",
+        "title": "The first milestone closes on evidence",
+        "do": "Answer a decision if one comes; otherwise wait.",
+        "see": "onloop runs the checks itself and closes the milestone only when they pass.",
+        "alone": "With Claude Desktop alone you check the work yourself, or take its word.",
+    },
+]
+
+
+def _p(row: dict[str, Any]) -> dict[str, Any]:
+    return row["payload"] if isinstance(row["payload"], dict) else json.loads(row["payload"])
+
+
+def _first(ledger: Any, sql: str, args: tuple = ()) -> str | None:
+    rows = ledger.select(sql, args)
+    return rows[0]["at"] if rows and rows[0]["at"] else None
+
+
+def checklist(ledger: Any, roles: list[str]) -> list[dict[str, Any]]:
+    created = {
+        r["role"]: r["at"]
+        for r in ledger.select(
+            "SELECT json_extract(payload, '$.role') AS role, min(ts_system) AS at FROM events "
+            "WHERE kind = 'role.session_created' GROUP BY role"
+        )
+    }
+    team_at = max(created.values()) if roles and all(r in created for r in roles) else None
+    done = {
+        "created": _first(ledger, "SELECT min(ts_system) AS at FROM events WHERE kind = 'project.created'"),
+        "roadmap": _first(ledger, "SELECT min(ts_system) AS at FROM events WHERE kind = 'roadmap.accepted'"),
+        "team": team_at,
+        "handoff": _first(ledger, "SELECT min(ended_at) AS at FROM turns WHERE outcome = 'handoff'"),
+        "closed": _first(ledger, "SELECT min(ts_system) AS at FROM events WHERE kind = 'milestone.closed'"),
+    }
+    out = [{**step, "done_at": done[step["key"]]} for step in CHECKLIST]
+    nxt = next((s for s in out if not s["done_at"]), None)
+    for s in out:
+        s["next"] = s is nxt
+    return out
+
+
+def build(ledger: Any, folder: pathlib.Path, now: str, driven: bool = True) -> dict[str, Any]:
+    try:
+        p = proj.load(folder)
+        problem = None
+    except proj.ProjectError as e:
+        p, problem = None, str(e)
+    if p is None:
+        return {"now": now, "folder": str(folder), "problem": problem, "driven": driven}
+    events: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    for r in ledger.select(
+        "SELECT kind, ts_system, payload FROM events WHERE kind LIKE 'milestone.%' ORDER BY seq"
+    ):
+        events.setdefault(_p(r)["milestone"], []).append((r["kind"], {**_p(r), "at": r["ts_system"]}))
+    accepted = bool(ledger.select("SELECT 1 FROM events WHERE kind = 'roadmap.accepted' LIMIT 1"))
+    closed = {
+        m
+        for m, evs in events.items()
+        if [k for k, _ in evs if k in ("milestone.closed", "milestone.reopened")][-1:] == ["milestone.closed"]
+    }
+    blocked_refs: dict[str, list[dict[str, Any]]] = {}
+    if derive.has_tasks(ledger):
+        for t in ledger.select(
+            "SELECT id, title, ref, author_role, opened_at FROM human_tasks WHERE resolved_at IS NULL AND ref IS NOT NULL"
+        ):
+            blocked_refs.setdefault(t["ref"].lower(), []).append(dict(t))
+    open_deliveries = (
+        {
+            r["to_role"]
+            for r in ledger.select(
+                "SELECT DISTINCT to_role FROM deliveries WHERE state IN ('created', 'claimed', 'delivered', 'processing')"
+            )
+        }
+        if ledger.select("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'deliveries'")
+        else set()
+    )
+    milestones = []
+    in_the_way: list[dict[str, Any]] = []
+    for mid in rm.order(p.roadmap):
+        m = next(x for x in p.roadmap if x["id"] == mid)
+        evs = events.get(mid, [])
+        observed = next((e for k, e in reversed(evs) if k == "milestone.observed"), None)
+        sent = [e for k, e in evs if k == "milestone.sent"]
+        waits_on_you = blocked_refs.get(mid.lower(), [])
+        deps_open = [d for d in m.get("depends_on") or [] if d not in closed]
+        if mid in closed:
+            state = "closed"
+        elif waits_on_you:
+            state = "waits_on_you"
+        elif observed and observed.get("vacuous") and not sent:
+            state = "vacuous"
+        elif sent and m.get("owner") in open_deliveries:
+            state = "in_flight"
+        elif sent:
+            state = "checking"  # its owner finished a turn; the criteria are not all met yet
+        elif deps_open:
+            state = "after"
+        else:
+            state = "ready" if accepted else "planned"
+        false = (
+            [c for c in (observed or {}).get("conditions", []) if c["status"] != "True"] if observed else []
+        )
+        milestones.append(
+            {
+                "id": mid,
+                "title": m["title"],
+                "owner": m.get("owner"),
+                "state": state,
+                "depends_on": m.get("depends_on") or [],
+                "exit": m["exit"],
+                "estimate": m.get("estimate"),
+                "sends": len(sent),
+                "closed_at": next((e["at"] for k, e in reversed(evs) if k == "milestone.closed"), None)
+                if state == "closed"
+                else None,
+                "false": [
+                    {"criterion": c["criterion"], "reason": c["reason"], "message": c["message"]}
+                    for c in false
+                ],
+                "decisions": [
+                    {"id": t["id"], "title": t["title"], "from": t["author_role"]} for t in waits_on_you
+                ],
+            }
+        )
+        if state == "waits_on_you":
+            in_the_way += [
+                {"kind": "decision", "milestone": mid, "id": t["id"], "title": t["title"]}
+                for t in waits_on_you
+            ]
+        elif state == "vacuous":
+            in_the_way.append(
+                {
+                    "kind": "vacuous",
+                    "milestone": mid,
+                    "title": f"{mid}'s checks already pass before any work: edit them",
+                }
+            )
+        elif state == "checking" and false:
+            in_the_way.append(
+                {
+                    "kind": "check",
+                    "milestone": mid,
+                    "title": f"{mid}: {false[0]['criterion']} {false[0]['reason']}",
+                }
+            )
+    path = rm.critical_path(p.roadmap, closed)
+    return {
+        "now": now,
+        "folder": str(folder),
+        "name": p.name,
+        "goal": p.goal,
+        "driven": driven,
+        "accepted": accepted,
+        "progress": {
+            "closed": len(closed & {m["id"] for m in p.roadmap}),
+            "total": len(p.roadmap),
+            "left_h": {"low": path.low_h, "high": path.high_h, "expected": path.expected_h} if path else None,
+            "critical": path.ids if path else [],
+        },
+        "milestones": milestones,
+        "in_the_way": in_the_way,
+        "roles": [
+            {"name": n, "responsibility": s.get("responsibility"), "template": s.get("template")}
+            for n, s in p.roles.items()
+        ],
+        "checklist": checklist(ledger, list(p.roles)),
+        "held": derive.waits(ledger, now),
+    }
