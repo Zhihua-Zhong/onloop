@@ -276,3 +276,65 @@ def test_a_closed_milestone_reopens_on_failing_evidence_not_on_an_aged_approval(
         status(("TestsPassing", "False", "CommandFailed"), aged)
     )  # a regression reopens it
     assert not drive._holds(status(tests_ok, ("ReviewApproved", "False", "NoApproval")))
+
+
+def test_a_send_answered_without_closing_and_held_by_nobody_goes_again(tmp_path):
+    """The dry run: the builder handed m1 over with no change to the files; one reviewer run took two hand-offs and
+    answered only the other. m1 was sent at this generation, nobody held it, and it would have waited for ever."""
+    import datetime as dt
+
+    folder = setup(tmp_path)
+    with Ledger(folder / ".onloop" / "ledger.db") as led:
+        accept(led)
+        d = drive.Driver(led, folder)
+        assert d.tick().sent == ["m1", "m3"]
+        just_now = dt.datetime.now(dt.UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        led.conn.execute("UPDATE deliveries SET state = 'acked', acked_at = ?", (just_now,))
+        assert "m1" not in d.tick().sent  # just answered: a hand-off it led to may not be offered yet
+        earlier = (
+            (dt.datetime.now(dt.UTC) - dt.timedelta(minutes=5))
+            .isoformat(timespec="milliseconds")
+            .replace("+00:00", "Z")
+        )
+        led.conn.execute("UPDATE deliveries SET acked_at = ?", (earlier,))
+        rep = d.tick()
+        assert "m1" in rep.sent  # answered five minutes ago, not closed, held by nobody: it goes again
+        assert "m1" not in d.tick().sent  # and that send is in flight
+
+
+def test_a_dropped_hand_off_goes_back_to_whom_it_was_handed(tmp_path, monkeypatch):
+    """The dry run, second part: sent again to the builder, m1 came back as `blocked owner=human`, since the builder
+    had handed it over already. A dropped hand-off goes to the reviewer it was handed to."""
+    import time
+
+    from onloop.daemon import hook_receiver as hr
+
+    folder = setup(tmp_path)
+    with Ledger(folder / ".onloop" / "ledger.db") as led:
+        accept(led)
+        d = drive.Driver(led, folder)
+        assert d.tick().sent == ["m1", "m3"]
+        hr.handle(
+            led,
+            "stop",
+            {
+                "role": "builder",
+                "payload": {
+                    "session_id": "s-builder",
+                    "prompt_id": "p1",
+                    "hook_event_name": "Stop",
+                    "stop_hook_active": False,
+                    "last_assistant_message": "Ready.\n\noutcome: handoff owner=reviewer ref=m1",
+                },
+            },
+        )
+        led.conn.execute("UPDATE deliveries SET state = 'acked' WHERE to_role = 'builder'")
+        later = time.time() + 300  # five minutes on: the hand-off was never offered or never answered
+        monkeypatch.setattr(drive.time, "time", lambda: later)
+        assert "m1" in d.tick().sent
+        last = led.select(
+            "SELECT d.to_role, m.body FROM deliveries d JOIN messages m ON m.delivery_id = d.id "
+            "WHERE d.item_id = 'm1' ORDER BY d.created_at DESC LIMIT 1"
+        )
+        assert "builder handed milestone m1" in last[0]["body"]
+        assert last[0]["to_role"] == "reviewer"

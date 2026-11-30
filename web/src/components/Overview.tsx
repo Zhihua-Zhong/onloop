@@ -55,7 +55,20 @@ function Row({ r, looking, onOpen }: { r: OverviewRow; looking: boolean; onOpen:
             {driver === "starting" ? "its driver is starting" : driver === "restarting" ? "its driver stopped; onloop restarts it" : "its driver stopped 3 times; onloop stopped restarting it"}
           </li>
         )}
-        {held.slice(0, 2).map((h) => (
+        {looking && held.length > 0 && (
+          <li>
+            {/* the looked-at project's held roles are said on Home below, each with its reason: counted here */}
+            <button
+              type="button"
+              className="text-muted underline underline-offset-2 hover:text-fg"
+              onClick={() => document.getElementById("week")?.scrollIntoView({ block: "start", behavior: "smooth" })}
+              data-testid="overview-held-below"
+            >
+              {held.length === 1 ? "1 role waits" : `${held.length} roles wait`} · see below
+            </button>
+          </li>
+        )}
+        {!looking && held.slice(0, 2).map((h) => (
           <li key={h.role} className="text-muted" data-testid="overview-held">
             <span className="text-fg">{h.role} waits:</span> {heldText(h)}
           </li>

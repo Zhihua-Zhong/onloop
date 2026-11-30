@@ -19,9 +19,11 @@ until the person has accepted the roadmap (`roadmap.accepted`).
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import pathlib
 import threading
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -32,6 +34,9 @@ from . import roadmap as rm
 
 OPEN = ("created", "claimed", "delivered", "processing")
 RETENTION_S = 30 * 86400
+ANSWERED_GRACE_S = (
+    120  # a hand-off is offered on the carrier's next tick; past this, an answered send was dropped
+)
 MAX_SENDS = (
     3  # a milestone sent this many times without closing waits for the person (a retry cap, then the person)
 )
@@ -76,6 +81,16 @@ def message(project: proj.Project, m: dict[str, Any]) -> str:
     return "\n".join(x for x in lines if x)
 
 
+def _dropped(answered: str | None, now: float | None = None) -> bool:
+    """A send nobody holds any more, answered long enough ago that a hand-off it led to would have been offered, and
+    still not closed: its review was dropped (the dry run: one reviewer run took two hand-offs and answered one), so
+    it goes again. The retry cap still counts it."""
+    if not answered:
+        return False
+    at = dt.datetime.fromisoformat(answered.replace("Z", "+00:00")).timestamp()
+    return (now if now is not None else time.time()) - at > ANSWERED_GRACE_S
+
+
 def _holds(status: evidence.Status) -> bool:
     """A closed milestone stays closed while its evidence holds. Its approval was given for the work it closed on:
     later work elsewhere in the project ages that approval, but only a failing test, check or file reopens it (the
@@ -83,6 +98,18 @@ def _holds(status: evidence.Status) -> bool:
     return all(
         c["status"] == "True" or (c["type"] == "ReviewApproved" and c["reason"] == "ApprovalStale")
         for c in status.conditions
+    )
+
+
+def review_message(project: proj.Project, m: dict[str, Any], by: str) -> str:
+    crit = "; ".join(f"{e['kind']}: {e['value']}" for e in m["exit"])
+    return "\n".join(
+        [
+            f"{by} handed milestone {m['id']} of {project.name} to you ({m['title']}), and it has not been answered.",
+            f"Exit criteria, which onloop checks itself: {crit}.",
+            f"If the change is right, end with `outcome: done ref={m['id']}`; if not, hand it back with your reasons: "
+            f"`outcome: handoff owner={by} ref={m['id']}`.",
+        ]
     )
 
 
@@ -107,12 +134,12 @@ class Driver:
             str, int
         ] = {}  # sends since the milestone last closed or reopened: the retry cap counts these
         for r in led.select(
-            "SELECT kind, payload FROM events WHERE kind IN ('milestone.sent', 'milestone.closed', 'milestone.reopened') "
-            "ORDER BY seq"
+            "SELECT kind, payload, ts_system FROM events WHERE kind IN ('milestone.sent', 'milestone.closed', "
+            "'milestone.reopened') ORDER BY seq"
         ):
             p = _p(r)
             if r["kind"] == "milestone.sent":
-                sent[p["milestone"]] = p
+                sent[p["milestone"]] = {**p, "at": r["ts_system"]}
                 sends[p["milestone"]] = sends.get(p["milestone"], 0) + 1
                 ever[p["milestone"]] = ever.get(p["milestone"], 0) + 1
             else:
@@ -145,6 +172,29 @@ class Driver:
                 (r["ref"] or "").lower()
                 for r in led.select("SELECT ref FROM human_tasks WHERE resolved_at IS NULL")
             }
+        # when each sent milestone was last answered: its send's delivery closed, or a turn naming it ended
+        answered: dict[str, str | None] = {}
+        for mid, p in sent.items():
+            d = led.select(
+                f"SELECT state, acked_at FROM deliveries WHERE id = ? AND state NOT IN ({','.join('?' * len(OPEN))})",
+                (p.get("delivery"), *OPEN),
+            )
+            if not d:
+                continue  # still open (or unknown): not answered
+            t = led.select("SELECT max(ended_at) AS at FROM turns WHERE lower(ref) = lower(?)", (mid,))
+            answered[mid] = (
+                max(x for x in (d[0]["acked_at"], t[0]["at"] if t else None, "") if x is not None) or None
+            )
+        # the last turn naming each sent milestone: a hand-off it ended with goes back to whom it was handed
+        last_turn: dict[str, dict[str, Any]] = {}
+        for mid in sent:
+            lt = led.select(
+                "SELECT role, outcome, owner, ended_at FROM turns WHERE lower(ref) = lower(?) "
+                "ORDER BY ended_at DESC, last_seq DESC LIMIT 1",
+                (mid,),
+            )
+            if lt:
+                last_turn[mid] = dict(lt[0])
         turns = led.select("SELECT max(last_seq) AS s FROM turns")
         cs = led.select("SELECT enabled FROM carrier_state WHERE id = 1")
         return {
@@ -156,6 +206,8 @@ class Driver:
             "ever": ever,
             "busy": busy,
             "in_flight": in_flight,
+            "answered": answered,
+            "last_turn": last_turn,
             "blocked": blocked,
             "turn_seq": int(turns[0]["s"] or 0) if turns else 0,
         }
@@ -214,10 +266,10 @@ class Driver:
         blocked = {i for i in ms if i.lower() in st["blocked"]}
         for mid in rm.ready(project.roadmap, closed, blocked, st["busy"]):
             m = ms[mid]
-            if mid in sent and sent[mid].get("generation") == gen:
-                continue  # sent at this generation already: never twice
             if mid.lower() in st["in_flight"]:
                 continue  # a role holds it still (the owner, or the reviewer it was handed to)
+            if mid in sent and sent[mid].get("generation") == gen and not _dropped(st["answered"].get(mid)):
+                continue  # sent at this generation already, and still being worked on: never twice
             if st["sends"].get(mid, 0) >= MAX_SENDS:
                 with self.lock:
                     self._escalate(mid, st["sends"][mid])
@@ -235,14 +287,27 @@ class Driver:
                     self._log_observed(mid, status, vacuous=evidence.vacuous(status))
                 rep.vacuous.append(mid)
                 continue  # red first: criteria already met before any work prove nothing
+            to, body = owner, message(project, m)
+            t = st["last_turn"].get(mid)
+            if (
+                mid in sent
+                and t
+                and t["outcome"] in ("handoff", "in_review")
+                and t["owner"]
+                and t["owner"] != owner
+                and (t["ended_at"] or "") >= (sent[mid].get("at") or "")
+            ):
+                # a hand-off that was dropped goes back to whom it was handed, not to the owner who made it (the dry
+                # run: the builder, sent m1 again, could only say it had handed it over already)
+                to, body = t["owner"], review_message(project, m, t["role"])
             with self.lock:
                 from .carrier import deliveries
 
                 did = deliveries.create(
                     self.led,
-                    role=owner,
+                    role=to,
                     kind="message",
-                    body=message(project, m),
+                    body=body,
                     retention_s=RETENTION_S,
                     # one delivery per send: a resend after a cancelled delivery is a new cause (the loop's own check
                     # keeps it to once per generation otherwise)
@@ -252,7 +317,7 @@ class Driver:
                 )
                 if did:
                     self.led.append(
-                        _event("milestone.sent", mid, {"owner": owner, "generation": gen, "delivery": did})
+                        _event("milestone.sent", mid, {"owner": to, "generation": gen, "delivery": did})
                     )
                     rep.sent.append(mid)
         return rep
