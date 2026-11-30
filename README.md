@@ -10,8 +10,8 @@ English · [简体中文](README.zh-CN.md) <!-- scan:allow: the link to the Simp
 
 ![How onloop works: you set the goal and decide once; onloop's control plane plans, hands out work, verifies it and watches; the agents (Claude Code) work under rules on every turn; one event ledger records it all](docs/img/architecture.png)
 
-<sub>The whole design. The roadmap, the evidence gate, the shared budget and several projects at once are in 0.8,
-in testing. Everything else in the picture ships in 0.7.1; the list [below](#what-you-get-today-v071) says which is
+<sub>The whole design. The roadmap, the evidence gate, the shared budget, several projects at once and the watchdog's
+restarts are in 0.8, in testing. Everything else in the picture ships in 0.7.1; the list [below](#what-you-get-today-v071) says which is
 which.</sub>
 
 ## The problem

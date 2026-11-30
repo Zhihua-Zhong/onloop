@@ -6,7 +6,7 @@
 
 ![onloop 的工作方式：你定目标、只做一次决定；onloop 控制层负责排计划、派工、查证和监看；代理（Claude Code）每一轮都在规矩之内干活；所有事情都记进同一份事件日志](docs/img/architecture.zh-CN.png) <!-- scan:allow: the Simplified-Chinese README, at the lead's request -->
 
-<sub>图里画的是完整设计。其中里程碑路线图、证据关卡、共用预算和多项目并行属于 0.8，正在测试中；其余部分 0.7.1 <!-- scan:allow: the Simplified-Chinese README, at the lead's request -->
+<sub>图里画的是完整设计。其中里程碑路线图、证据关卡、共用预算、多项目并行和看门狗的自动重启属于 0.8，正在测试中；其余部分 0.7.1 <!-- scan:allow: the Simplified-Chinese README, at the lead's request -->
 已经发布。哪些现在能用、哪些还在测试，见[下文](#现在能用的v071)。</sub> <!-- scan:allow: the Simplified-Chinese README, at the lead's request -->
 
 ## 要解决的问题 <!-- scan:allow: the Simplified-Chinese README, at the lead's request -->
