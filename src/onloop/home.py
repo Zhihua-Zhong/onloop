@@ -161,14 +161,20 @@ def _turn_ends(ledger: Any, start: str, end: str) -> dict[str, list[str]]:
     return out
 
 
-def _unusual(ledger: Any, end: str) -> list[dict[str, Any]]:
+def _unusual(ledger: Any, end: str, held: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """What is unusual this week. A quiet spell with a stated reason is never one: a held role is skipped, and a wait
+    across the project (the run cap, the plan's usage warning) explains every role's quiet (the guided run: "both
+    quiet for hours" while the run cap was reached)."""
+    held = held or []
+    explained = {h["role"] for h in held}
+    project_wide = any(h.get("kind") in ("global_budget", "usage_throttle") for h in held)
     read_from = ev.shift_ts(end, -READ_S)
     week_from = ev.shift_ts(end, -WEEK_S)
     found: list[dict[str, Any]] = []
 
     # quiet: how long since the role's last turn, against its usual longest quiet in a day
     for role, ends in _turn_ends(ledger, read_from, end).items():
-        if len(ends) < MIN_TURNS:
+        if len(ends) < MIN_TURNS or project_wide or role in explained:
             continue
         longest: dict[str, float] = {}
         for a, b in zip(ends, ends[1:], strict=False):
@@ -273,11 +279,25 @@ def _lanes(ledger: Any, start: str, end: str) -> dict[str, Any]:
 
 
 def _brief(
-    numbers: dict[str, Any], decisions: dict[str, Any], unusual: list[dict[str, Any]], young: bool
+    numbers: dict[str, Any],
+    decisions: dict[str, Any],
+    unusual: list[dict[str, Any]],
+    young: bool,
+    held: list[dict[str, Any]] | None = None,
 ) -> list[str]:
     """Plain sentences from the facts, until the smart layer writes the brief (plan, section 3): no number in them that
-    the page does not show."""
+    the page does not show. A stated wait comes first: it is what the person can act on."""
     out = []
+    for words in dict.fromkeys(h["words"] for h in held or []):  # one sentence per reason, in order
+        same = [h for h in held or [] if h["words"] == words]
+        if any(
+            h.get("kind") in ("global_budget", "usage_throttle") for h in same
+        ):  # the whole project: its words
+            out.append(f"{words[:1].upper()}{words[1:]}.")
+        else:
+            out.append(
+                f"{' and '.join(h['role'] for h in same)} {'waits' if len(same) == 1 else 'wait'}: {words}."
+            )
     n, items = decisions["waiting_on_you"], decisions["items"]
     if n == 0:
         out.append("Nothing waits on you.")
@@ -320,18 +340,19 @@ def build(ledger: Any, now: str, end: str | None = None) -> dict[str, Any]:
     young = first is None or first > ev.shift_ts(end, -READ_S)  # less than two weeks of data: no comparison
     numbers = _numbers(ledger, start, end, young)
     decisions = _decisions(ledger, end)
-    unusual = _unusual(ledger, end)
+    held = derive.waits(ledger, end)
+    unusual = _unusual(ledger, end, held)
     return {
         "now": now,
         "from": start,
         "to": end,
         "frozen": end != now,
         "young": young,
-        "brief": {"facts": _brief(numbers, decisions, unusual, young), "generated": None},
+        "brief": {"facts": _brief(numbers, decisions, unusual, young, held), "generated": None},
         "numbers": numbers,
         "decisions": decisions,
         "unusual": unusual,
-        "held": derive.waits(ledger, end),  # why a role's due work is held back now (decision 0021)
+        "held": held,  # why a role's due work is held back now (decision 0021)
         "lanes": _lanes(ledger, start, end),
     }
 

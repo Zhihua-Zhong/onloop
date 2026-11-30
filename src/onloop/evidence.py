@@ -155,8 +155,8 @@ def _review(ledger: Any, role: str, milestone: str, newest: float) -> tuple[str,
     at = rows[0]["ended_at"]
     approved = dt.datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp()
     if approved >= newest:
-        return "True", "Approved", f"{role} approved at {at}"
-    return "False", "ApprovalStale", f"{role} approved at {at}, before the files last changed"
+        return "True", "Approved", f"{role} approved"  # when: the condition's own time, in the page's words
+    return "False", "ApprovalStale", f"{role} approved, before the files last changed"
 
 
 def vacuous(status: Status) -> list[str]:

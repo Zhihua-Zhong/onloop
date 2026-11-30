@@ -481,7 +481,7 @@ export interface Milestone extends MilestoneSpec {
   closed_at: string | null;
   false: { criterion: string; reason: string; message: string }[];
   decisions: { id: string; title: string | null; from: string | null }[];
-  evidence?: { at: string; checks: EvidenceCheck[] } | null;
+  evidence?: { at: string; as_closed?: boolean; changed_since?: boolean; checks: EvidenceCheck[] } | null;
   now?: { role: string; words: string; at: string; age_s: number } | null;
   change?: { files: { status: "added" | "deleted" | "changed"; path: string }[] } | null;
 }

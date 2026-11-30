@@ -338,13 +338,23 @@ function AgentsNow({ onNav }: { onNav?: () => void }) {
       <div className="truncate px-2 pb-1 text-xs text-muted" data-testid="agents-now-title">
         Agents now{several && project ? ` · ${project.name}` : ""}
       </div>
-      {list.map((a) => (
-        <a key={a.role} href={href("team", {}, [a.role])} onClick={onNav} className="flex h-7 items-center gap-2 rounded-md px-2 text-sm text-muted hover:bg-hover hover:text-fg">
-          <span className="size-2 shrink-0 rounded-full" style={{ background: color(a.role) }} aria-hidden />
-          <span className="min-w-0 flex-1 truncate">{a.role}</span>
-          <StateLine a={a} />
-        </a>
-      ))}
+      {list.map((a) =>
+        a.state === "not_started" ? (
+          // a role of the team with nothing done yet: its name and "not started" (what it waits for on hover); no
+          // page of its own yet, so not a link
+          <div key={a.role} title={a.words} className="flex h-7 items-center gap-2 rounded-md px-2 text-sm text-muted" data-testid="agents-now-not-started">
+            <span className="size-2 shrink-0 rounded-full opacity-50" style={{ background: color(a.role) }} aria-hidden />
+            <span className="min-w-0 flex-1 truncate">{a.role}</span>
+            <span className="shrink-0 text-xs">not started</span>
+          </div>
+        ) : (
+          <a key={a.role} href={href("team", {}, [a.role])} onClick={onNav} className="flex h-7 items-center gap-2 rounded-md px-2 text-sm text-muted hover:bg-hover hover:text-fg">
+            <span className="size-2 shrink-0 rounded-full" style={{ background: color(a.role) }} aria-hidden />
+            <span className="min-w-0 flex-1 truncate">{a.role}</span>
+            <StateLine a={a} />
+          </a>
+        ),
+      )}
     </div>
   );
 }

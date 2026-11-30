@@ -22,12 +22,14 @@ def test_a_held_role_is_waiting_never_working_and_the_team_is_listed_whole(tmp_p
         c = agents.cards(
             led,
             ev.now_ts(),
-            team={"tester": {"description": "writes the tests first", "after": "m4 after m3"}},
+            team={"tester": {"description": "writes the tests first", "after": "m4, after m3"}},
         )
     by = {a["role"]: a for a in c["agents"]}
     held = [a for a in c["agents"] if a["held"]]
     assert held and all(a["state"] == "waiting" and a["words"] == "waiting" for a in held)
-    assert by["tester"]["state"] == "not_started" and by["tester"]["words"] == "not started yet: m4 after m3"
+    assert (
+        by["tester"]["state"] == "not_started" and by["tester"]["words"] == "not started yet (m4, after m3)"
+    )
     assert by["tester"]["description"] == "writes the tests first" and by["tester"]["turns"] == 0
     assert c["agents"][-1]["role"] == "tester"  # not started comes last
     for a in c["agents"]:

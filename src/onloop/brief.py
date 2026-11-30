@@ -49,7 +49,7 @@ from typing import Any
 from . import derive
 from . import events as ev
 
-PROMPT_VERSION = "0.7.0-6"
+PROMPT_VERSION = "0.8.0-1"  # the stated waits are facts, said first and never as unusual
 KINDS = ("brief", "decisions", "merges")
 CAPS = {"brief": 8, "decisions": 20, "merges": 6}  # calls per kind per day (plan, section 3)
 MODELS = {"brief": "sonnet", "decisions": "sonnet", "merges": "sonnet"}
@@ -191,6 +191,8 @@ def facts(ledger: Any, now: str, end: str | None = None) -> dict[str, Any]:
             {"title": derive.coarse_text(u["title"]), "detail": derive.coarse_text(u["text"])}
             for u in h["unusual"][:5]
         ],
+        # why work is held back now, in onloop's own plain words: a known wait, never an anomaly
+        "waits": [{"role": w["role"], "why": w["words"]} for w in h.get("held") or []],
     }
 
 
@@ -222,7 +224,8 @@ _RULES = (
 
 _ASK = {
     "brief": (
-        "Write today's brief: 2 or 3 sentences for the person, most important first: what waits on them (name the first "
+        "Write today's brief: 2 or 3 sentences for the person, most important first. If work waits for a stated reason "
+        "(the facts' waits), say that first, in those words: it is not unusual. Then what waits on them (name the first "
         "decision in plain words), how the week went against the week before when given, and the most unusual thing if "
         'any. JSON: {"sentences": [{"text": "...", "about": "<a decision id or null>"}]}'
     ),

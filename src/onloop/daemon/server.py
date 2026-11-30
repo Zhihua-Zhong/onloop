@@ -637,9 +637,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 )
             else:
                 open_deps = [d for d in first.get("depends_on") or [] if state.get(d) != "closed"]
-                after = (
-                    f"{first['id']} after {', '.join(open_deps)}" if open_deps else f"{first['id']} is next"
-                )
+                after = f"{first['id']}, after {', '.join(open_deps)}" if open_deps else f"{first['id']} next"
             out[r["name"]] = {"description": r.get("responsibility"), "after": after}
         return out
 
@@ -679,6 +677,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 body = {
                     "status": "ok",
                     "version": __version__,
+                    "ui": ui.build_state(self.server.ui_dir),  # its stamp, and whether its sources moved on
                     "pid": os.getpid(),
                     "started_at": self.server.started_at,
                     "ledger": reader.health(),

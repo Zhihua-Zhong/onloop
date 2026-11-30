@@ -199,3 +199,26 @@ def test_a_runs_tool_call_is_its_latest_activity():
     assert (
         s.feed('{"type": "assistant", "message": {"content": [{"type": "text", "text": "done"}]}}') == "other"
     )
+
+
+def test_a_closed_milestones_evidence_is_what_it_closed_on():
+    """The guided run: m1 read "closed on evidence" while its review check showed a red fail, re-judged against later
+    work. A closed milestone shows the observation it closed on (a commit's checks stay that commit's)."""
+    failing = {"closed": False, "conditions": [{"criterion": "review: reviewer", "status": "False"}]}
+    passing = {"closed": True, "conditions": [{"criterion": "review: reviewer", "status": "True"}]}
+    aged = {
+        "closed": False,
+        "conditions": [{"criterion": "review: reviewer", "status": "False", "reason": "ApprovalStale"}],
+    }
+    # the loop logs the close, then the observation that made it, then later work ages the approval
+    evs = [
+        ("milestone.sent", {}),
+        ("milestone.observed", failing),
+        ("milestone.closed", {}),
+        ("milestone.observed", passing),
+        ("milestone.observed", aged),
+    ]
+    assert project_view._at_close(evs) is passing
+    # an older ledger, where the closing observation came first
+    assert project_view._at_close([("milestone.observed", passing), ("milestone.closed", {})]) is passing
+    assert project_view._at_close([("milestone.observed", failing)]) is None  # never closed

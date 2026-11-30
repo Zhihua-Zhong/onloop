@@ -214,7 +214,7 @@ REASONS = [
     (
         "global run cap: the cap of 60 runs across your projects is reached",
         "global_budget",
-        "the run cap you set across your projects is reached; raising it lets them go on",
+        "work is paused: the run cap of 60 across your projects is reached; raise it to go on",
     ),
     (
         "usage warning (all projects): the plan's budget is used for this hour (2 runs; 1 while the usage warning stands)",

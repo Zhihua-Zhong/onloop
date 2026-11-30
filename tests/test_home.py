@@ -285,3 +285,45 @@ def test_no_empty_state_on_home_speaks_of_the_system(tmp_path):
         m = home.build(led, NOW)
     facts = " ".join(m["brief"]["facts"])
     assert "ingest" not in facts and "Nothing is delivered yet" in facts
+
+
+def test_a_held_role_is_never_unusual_and_the_brief_says_the_wait_first(tmp_path):
+    """The guided run: the brief called "both quiet for hours" unusual while onloop knew the run cap was reached."""
+    from onloop import home as home_mod
+
+    ends = {
+        "builder": [
+            "2026-11-01T10:00:00.000Z",
+            "2026-11-01T10:10:00.000Z",
+            "2026-11-01T10:20:00.000Z",
+            "2026-11-02T10:00:00.000Z",
+            "2026-11-02T10:05:00.000Z",
+        ]
+    }
+    with Ledger(tmp_path / "l.db", clock=lambda: NOW) as led:
+        orig = home_mod._turn_ends
+        home_mod._turn_ends = lambda *a: ends
+        try:
+            free = home_mod._unusual(led, NOW)
+            cap = [
+                {
+                    "role": "builder",
+                    "kind": "global_budget",
+                    "words": "work is paused: the run cap of 12 across your projects is reached; raise it to go on",
+                }
+            ]
+            held = home_mod._unusual(led, NOW, cap)
+            other = home_mod._unusual(led, NOW, [{"role": "reviewer", "kind": "budget", "words": "x"}])
+        finally:
+            home_mod._turn_ends = orig
+    assert [u["kind"] for u in free] == ["quiet"]  # quiet with no reason: unusual
+    assert held == []  # the run cap explains every role's quiet
+    assert [u["kind"] for u in other] == ["quiet"]  # another role's own wait explains only that role
+    facts = home_mod._brief(
+        {"delivered": {"recorded": False, "value": 0, "last_week": 0, "unit": "change"}},
+        {"waiting_on_you": 0, "items": [], "count": 0},
+        [],
+        True,
+        cap,
+    )
+    assert facts[0] == "Work is paused: the run cap of 12 across your projects is reached; raise it to go on."

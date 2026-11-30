@@ -552,6 +552,13 @@ def _run_locked(
         say(
             f"onloopd {__version__}: listening on http://{host}:{port}, ledger {cfg.ledger}, pid {os.getpid()}"
         )
+        from . import ui as ui_mod
+
+        if ui_mod.build_state(server.ui_dir if server is not None else ui_mod.UI_DIR).get("fresh") is False:
+            say(
+                "onloopd: warning: the UI it serves was built from older sources than those beside it: "
+                "run `npm run build` in web/, then restart onloopd"
+            )
     else:  # a driver serves nothing: its line says what it drives, and for which hub
         say(f"onloopd {__version__}: driving {cfg.ledger} for the hub on port {port}, pid {os.getpid()}")
     from .. import brief

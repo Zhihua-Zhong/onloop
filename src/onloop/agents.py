@@ -213,7 +213,7 @@ def cards(
         if role not in active:  # in the team, nothing yet: its first milestone is still ahead
             state = {
                 "state": "not_started",
-                "words": f"not started yet: {team[role].get('after') or 'nothing assigned'}",
+                "words": f"not started yet ({team[role].get('after') or 'nothing assigned'})",
             }
         else:
             state = _state(ledger, role, end, working, asks.get(role, 0), role in paused, held.get(role))

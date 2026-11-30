@@ -159,6 +159,21 @@ def run_hint(folder: pathlib.Path, p: Any) -> str | None:
     return None
 
 
+def _at_close(evs: list[tuple[str, dict[str, Any]]]) -> dict[str, Any] | None:
+    """The observation a milestone closed on. The loop logs the close, then the observation that made it (drive.py),
+    so: the first observation after its last close that says closed; else the last closed one before it."""
+    closes = [i for i, (k, _) in enumerate(evs) if k == "milestone.closed"]
+    if not closes:
+        return None
+    i = closes[-1]
+    for k, e in evs[i + 1 :]:
+        if k in ("milestone.reopened", "milestone.sent"):
+            break
+        if k == "milestone.observed" and e.get("closed"):
+            return e
+    return next((e for k, e in reversed(evs[:i]) if k == "milestone.observed" and e.get("closed")), None)
+
+
 def trees(evs: list[tuple[str, dict[str, Any]]]) -> tuple[str, str] | None:
     """The trees a closed milestone's change runs between: its first send since it last closed or reopened, and its
     last close."""
@@ -292,6 +307,7 @@ def build(ledger: Any, folder: pathlib.Path, now: str, driven: bool = True) -> d
         false = (
             [c for c in (observed or {}).get("conditions", []) if c["status"] != "True"] if observed else []
         )
+        shown = (_at_close(evs) or observed) if state == "closed" else observed
         milestones.append(
             {
                 "id": mid,
@@ -319,20 +335,24 @@ def build(ledger: Any, folder: pathlib.Path, now: str, driven: bool = True) -> d
                 "change": _change(folder, evs) if state == "closed" else None,
                 # what onloop last observed, each check as it ran: what "closed on evidence" rests on
                 "evidence": {
-                    "at": observed["at"],
+                    "at": shown["at"],
+                    # a closed milestone's evidence is what it closed on, as a commit's checks are that commit's;
+                    # work after it is a quiet note, never a red fail (the guided run's m1)
+                    "as_closed": state == "closed",
+                    "changed_since": state == "closed" and shown is not observed,
                     "checks": [
                         {
                             "criterion": c["criterion"],
                             "status": c["status"],
                             "reason": c["reason"],
                             "message": c["message"],
-                            "at": c.get("last_observed") or observed["at"],
+                            "at": c.get("last_observed") or shown["at"],
                             "turn": _verdict_turn(ledger, c, mid),
                         }
-                        for c in observed.get("conditions", [])
+                        for c in shown.get("conditions", [])
                     ],
                 }
-                if observed
+                if shown
                 else None,
                 "decisions": [
                     {"id": t["id"], "title": t["title"], "from": t["author_role"]} for t in waits_on_you

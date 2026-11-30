@@ -1307,7 +1307,9 @@ def held_words(kind: str | None, reason: str, role: str = "the role") -> str:
         return "your Claude plan is near its limit, so every driven project runs half as often; it goes on by itself"
     if kind == "global_budget":
         if reason.startswith("global run cap"):
-            return "the run cap you set across your projects is reached; raising it lets them go on"
+            n = re.search(r"the cap of (\d+) run", reason)
+            cap = f"the run cap of {n.group(1)}" if n else "the run cap you set"
+            return f"work is paused: {cap} across your projects is reached; raise it to go on"
         if "its share" in reason:
             return "this project has used its share of the plan for this hour, while another waits; it goes on by itself"
         return "the plan's budget across your projects is used for now; it goes on by itself"

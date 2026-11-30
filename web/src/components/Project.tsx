@@ -124,13 +124,21 @@ function Evidence({ m }: { m: Milestone }) {
     );
   }
   const when = (ts: string) => new Date(ts).toLocaleString(undefined, { hour12: false, weekday: "short", hour: "2-digit", minute: "2-digit" });
+  // a timestamp the server wrote into a message reads as local time words too, never raw ISO
+  const local = (text: string) => text.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z/g, (iso) => when(iso));
   return (
     <ul className="ml-5 mt-2 space-y-2 rounded-md border border-line p-3 text-xs" data-testid="evidence">
+      {ev.as_closed && (
+        <li className="text-muted" data-testid="evidence-as-closed">
+          As it closed, {when(ev.at)}
+          {ev.changed_since && <span data-testid="evidence-changed-since"> · the files have changed since, in later work</span>}
+        </li>
+      )}
       {ev.checks.map((c, i) => {
         const [kind, ...rest] = c.criterion.split(": ");
         const what = rest.join(": ");
-        // a review not given yet is not a failure: it is still to come
-        const st = c.reason === "NoApproval" ? { word: "not yet", cls: "text-muted" } : STATUS[c.status];
+        // a review not given yet is not a failure: it is still to come; a closed milestone's checks passed
+        const st = c.reason === "NoApproval" ? { word: "not yet", cls: "text-muted" } : ev.as_closed && c.status === "True" ? { word: "passed", cls: "text-done" } : STATUS[c.status];
         return (
           <li key={i} data-testid="evidence-check" data-status={c.status}>
             <div className="flex flex-wrap items-baseline gap-x-2">
@@ -141,7 +149,7 @@ function Evidence({ m }: { m: Milestone }) {
             </div>
             {kind === "review" ? (
               <div className="text-muted">
-                {c.message}
+                {local(c.message)}
                 {c.turn && (
                   <>
                     {" · "}

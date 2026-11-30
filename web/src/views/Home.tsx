@@ -494,6 +494,28 @@ function HomeLoading() {
 // The project this onloopd drives (decision 0022): how far from the goal and what is in the way, above the week. Only
 // when this ledger is a project's; the dogfood's and the demo's Home are as they were.
 // A first start on a hub (decision 0022): no project yet. The first thing to do, said first, with the one button.
+/** The projects' part of Home in one step: the overview and the looked-at project appear together, never one and then
+ * the other pushing it down (the lead's hub: the project card first, the overview seconds later). Their space is held
+ * by a skeleton until all three answers are in (Linear's and Vercel's fixed-height skeletons). */
+function ProjectsBlock() {
+  const list = useQuery({ queryKey: ["projects"], queryFn: projectsApi.list, refetchInterval: 60_000 });
+  const ov = useOverview();
+  const chosen = useLookedAtId();
+  const l = list.data;
+  const id = chosen ?? l?.here ?? l?.looked_at ?? undefined;
+  const has = !!l && (!!l.here || (!l.fixed && (!!l.looked_at || !!chosen)));
+  const project = useQuery({ queryKey: ["project", id ?? "looked-at"], queryFn: () => projectsApi.project(id), enabled: has, refetchInterval: 15_000 });
+  const waiting = list.isLoading || ov.isLoading || (has && project.isLoading);
+  if (waiting) return <Skeleton className="h-44" data-testid="home-projects-loading" />;
+  return (
+    <>
+      <FirstProject />
+      <Overview />
+      <ProjectOnHome />
+    </>
+  );
+}
+
 function FirstProject() {
   const list = useQuery({ queryKey: ["projects"], queryFn: projectsApi.list, refetchInterval: 60_000 });
   const l = list.data;
@@ -569,9 +591,7 @@ export function HomeView() {
               </p>
             </div>
           </div>
-          <FirstProject />
-          <Overview />
-          <ProjectOnHome />
+          <ProjectsBlock />
           <Brief m={m} t={texts} onDecide={decide} />
           <HeldBack held={m.held ?? []} capAction={false} /* the overview above holds Raise the cap */ />
           <Numbers m={m} onWaited={() => document.getElementById("decisions")?.scrollIntoView({ block: "start", behavior: "smooth" })} />
