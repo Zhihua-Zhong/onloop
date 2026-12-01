@@ -8,9 +8,8 @@
 
 ![How onloop works: you set the goal and decide once; onloop's control plane plans, hands out work, verifies it and watches; the agents (Claude Code) work under rules on every turn; one event ledger records it all](docs/img/architecture.png)
 
-<sub>The whole design. The roadmap, the evidence gate, the shared budget, several projects at once and the watchdog's
-restarts are in 0.8, in testing. Everything else in the picture ships in 0.7.1; the list [below](#what-you-get-today-v071) says which is
-which.</sub>
+<sub>How onloop works. Everything in this picture ships in 0.8.0. What does not, such as email notifications, is
+listed under [Not in 0.8.0](#not-in-080).</sub>
 
 ## The problem
 
@@ -23,104 +22,92 @@ needs a person, once, with the facts to decide it.
 
 ## How it works
 
-1. **Goal.** You say what you want, in one sentence.
-2. **Plan.** It becomes a roadmap of milestones, each with a finish line onloop can check. You edit it, then accept.
-3. **Dispatch.** onloop hands each task to the agent that owns it, when what it needs is done.
+1. **Goal.** You say what you want, in one sentence, in your own language.
+2. **Plan.** onloop proposes a roadmap of milestones, each with a finish line it can check. You edit it, then accept.
+3. **Dispatch.** onloop hands each milestone to the agent that owns it, as soon as what it needs is done.
 4. **Report.** Each agent ends every turn by saying what happened: done, blocked, handed off, or waiting on you.
-5. **Verify.** "Done" counts only on evidence: tests and checks onloop runs itself, and a reviewer's sign-off.
+5. **Verify.** A milestone closes only on evidence: tests and checks onloop runs itself, and a reviewer's sign-off.
 6. **Ask once.** A question for you arrives once per topic, says what it unblocks, and carries a suggested answer.
-7. **Watch.** onloop notices an agent that stopped, went quiet, or left a turn unreported.
+7. **Watch.** onloop notices an agent that stopped or went quiet, starts it again, and says why whenever work waits.
 
-Steps 1 and 2, and verifying a milestone on evidence, are in 0.8 (in testing); the rest ships in 0.7.1. Either way you
-see the outcome first: is it going well, what needs you, what came out.
+You see the outcome first: is it going well, what needs you, what came out.
 
-![onloop's Home over generic demo data: a brief of the week, three numbers against the week before, the decisions waiting on you with one-click answers, what is unusual, and every agent's state](docs/img/home.png)
+![onloop's Home over generic demo data: your projects and how far each is from its goal, then the looked-at project's week: a brief, the decisions waiting on you, and every agent's state](docs/img/home.png)
 
-## What you get today (v0.7.1)
+## What you get in 0.8.0
 
-- **Home, Decisions, Agents and Timeline**: the page above, served by onloopd on your own machine. History, Replay,
-  the Map, Audit and the rest are one click down, under Details ([docs/ui.md](docs/ui.md)).
-- **Ask once** (step 6): every question your agents put to you, one decision per subject however often it was asked,
-  with the answers the agent offered. You answer in one click and can undo it; the agent gets the answer at its next
-  prompt.
-- **A written brief**: a short summary of the week written by Claude on your own subscription. Every number in it is
-  checked against the computed figures, and a text that fails the check is not shown. You can turn it off.
-- **Report and watch** (steps 4 and 7): onloopd records every turn, hand-off and scheduled job, and flags a turn
-  without an outcome line, a wait nobody will end, and a job that failed or did not run.
-- **Dispatch, when you switch it on** (step 3): the session carrier delivers messages into the agents' Claude Code
-  sessions, each with only the tools you give it, and has a kill switch. It is off by default
-  ([docs/carrier.md](docs/carrier.md)).
-- **Replay**: who did what, how long it took and what it cost, from Claude Code's own telemetry
-  ([docs/replay.md](docs/replay.md)).
-- **Verify on GitHub** (step 5, for pull requests): a merge gate bound to the exact head commit, an audit of every
-  merge, CODEOWNERS generated from a policy, and agents acting as GitHub Apps, never as you
-  ([docs/governance.md](docs/governance.md)).
-- **One event ledger**: every turn, hand-off, wait and decision in one record on your disk.
+- **Projects that drive themselves**: a wizard to start one (from the demo template or a folder of your own), a team
+  of roles (builder, reviewer, tester, writer, or roles you write yourself), a goal, and a roadmap you accept. Then
+  Start driving.
+- **Evidence, not claims**: a milestone closes only when the checks onloop runs itself pass. Each change is kept as a
+  snapshot, and a later change that breaks a closed milestone reopens it.
+- **A page per project**: how far from the goal, what the agent is doing now, a time left learned from how long
+  milestones really took, and what each milestone produced.
+- **Several projects at once**, each isolated from the others, with one budget they share: runs an hour and a day, a
+  run cap, and a slower pace near your Claude plan's limit.
+- **Decisions, once**: every question your agents put to you, one per subject, with the answers they offered. You
+  answer in one click and can undo it; the agent gets the answer at its next prompt.
+- **A written brief** of the week, by Claude on your own subscription, with every number checked against the computed
+  figures. You can turn it off.
+- **It keeps itself running**: onloop starts itself again after a crash, restarts a stopped agent runner a few times
+  before it tells you, and opens no window, ever.
+- **Replay and the Timeline**: who did what, how long it took and what it cost, from Claude Code's own telemetry.
+- **For GitHub pull requests**: a merge gate bound to the exact head commit, an audit of every merge, and agents
+  acting as GitHub Apps, never as you ([docs/governance.md](docs/governance.md)).
 
-## Coming in 0.8 (in testing)
+![A project's page over generic demo data: three milestones toward the goal, the first closed on evidence with its change, the second with the builder now, and a time left from how long the first took](docs/img/project.png)
 
-- **Goal and Plan** (steps 1 and 2): a goal in one sentence becomes a proposed roadmap you edit and accept, with a
-  team of roles, including roles you define.
-- **A project that drives itself**: onloop picks the next ready milestone and hands it to its owner.
-- **The evidence gate** (step 5 for milestones): a milestone closes only on checks onloop runs itself, with each
-  change kept as a snapshot; a later change that breaks it reopens it.
-- **Several projects at once**, each isolated from the others, with one shared budget that slows down near your plan's
-  limit.
-- **A watchdog that restarts** a stopped agent runner, waiting longer each time, and tells you after a few tries;
-  every wait says why.
+## Not in 0.8.0
 
-0.8 is in testing. It is not released, and what it ships may differ from this list.
+- **Email, chat or phone notifications.** What needs you shows on Home and under the bell. Email is built but off,
+  until how onloop sends mail is decided.
+- **A release on PyPI.** Install the wheel from the release page, as below.
+- **Agents other than Claude Code.**
 
-## Quickstart (v0.7.1)
+## Get started
 
-You need Python 3.11 or later. To run agents, you also need [Claude Code](https://github.com/anthropics/claude-code)
-signed in to your own subscription; onloop never uses an API key.
+You need Python 3.11 or later, and [Claude Code](https://github.com/anthropics/claude-code) signed in to your own
+subscription; onloop never uses an API key.
 
-Install the release's wheel, which carries the UI (there is no PyPI release yet):
+Install the release's wheel, which carries the page:
 
 ```bash
 python -m venv .venv
 . .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install "onloop @ https://github.com/Zhihua-Zhong/onloop/releases/download/v0.7.1/onloop-0.7.1-py3-none-any.whl"
-onloop --version              # onloop 0.7.1
+pip install "onloop @ https://github.com/Zhihua-Zhong/onloop/releases/download/v0.8.0/onloop-0.8.0-py3-none-any.whl"
+onloop --version              # onloop 0.8.0
 ```
 
-Start onloopd in a folder for your team, and open the page:
+Start onloop, and open the page:
 
 ```bash
-mkdir my-team && cd my-team
-onloop daemon run             # serves http://localhost:8790 on the loopback address only; Ctrl+C stops it
+onloop daemon start           # runs in the background, on http://localhost:8790, loopback only; no window opens
 ```
 
-Open <http://localhost:8790>. Home is empty and says how to fill it. From a second terminal in the same folder, ask
-yourself a question the way an agent would:
+Open <http://localhost:8790>. Home says **Start your first project**:
 
-```bash
-onloop ask --from builder --title "Pick the cache store" --effect "choose the cache store, so the import can start" --goal none
-```
+1. Click **New project**, choose **Start from the demo template**, type a new folder, and click **Create the project**.
+2. Keep **builder** and **reviewer**, and click **Create the team**. Each role gets a Claude Code session of its own:
+   this is where your subscription is first used.
+3. Type the goal, and click **Propose a roadmap**: one more run. Check the milestones, then **Accept the roadmap**.
+4. On the project's page, click **Start driving**. The first milestone usually closes within minutes.
 
-It appears on Home and under Decisions at once. Then open a Claude Code session for a role, which onloopd records:
-
-```bash
-onloop open builder           # add --dry-run to see the command and its settings first
-```
-
-Next steps: let onloop deliver messages into the sessions ([docs/carrier.md](docs/carrier.md)), and put a GitHub
-repository under the gate and the audit ([docs/governance.md](docs/governance.md)). The written brief runs
-`claude -p` on your subscription; `ONLOOP_SMART=off` shows the figures only.
+[The guided run](docs/guided-run.md) walks the same steps in more detail, with what you should see at each one.
+To cap how many runs it may spend, run `onloop budget --run-cap 12` first. `onloop daemon stop` stops onloop.
 
 ## Status and roadmap
 
-onloop is alpha. 0.7.1 is the latest release ([CHANGELOG.md](CHANGELOG.md)); 0.8 is in testing.
+onloop is alpha. 0.8.0 is the latest release ([CHANGELOG.md](CHANGELOG.md)).
 
 - **0.3 to 0.6** built the base: the policy, gate and audit; onloopd and its ledger; the session carrier; the person's
   decisions; the Map and Replay.
 - **0.7** made the page answer a person's questions first: Home, Decisions, Agents, Timeline and the written brief.
-- **0.8, in testing:** a project driven to a goal, verified on evidence, several at a time.
-- **Later:** a batching merge queue, and a release on PyPI.
+- **0.8** lets a project drive itself to a goal, verified on evidence, several at a time.
+- **Next:** notifications outside the page, a budget that paces your plan across the week, and a release on PyPI.
 
 ## Documentation
 
+- [docs/guided-run.md](docs/guided-run.md): a first project, start to finish
 - [docs/index.md](docs/index.md): table of contents
 - [docs/ui.md](docs/ui.md): the page onloopd serves, view by view
 - [docs/carrier.md](docs/carrier.md): how onloop delivers work into the agents' sessions

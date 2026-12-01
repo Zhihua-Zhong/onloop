@@ -4,42 +4,45 @@ A first run of onloop on a small demo project, on this computer, start to finish
 8 to 10 Claude runs on your subscription. What counts as done: Home's checklist reads **5 of 5**, so the first
 milestone closed on evidence onloop checked itself.
 
-The run stays apart from anything else onloop does here. It has its own project list and uses port 8793. A
-dogfood onloopd on 8790 is never touched.
+## 1. Install and start onloop
 
-## 1. Set up the PowerShell window
-
-Open PowerShell. Set these two values for this window only. Replace the first path with your onloop checkout.
+You need Python 3.11 or later, and Claude Code signed in to your own subscription. Open a terminal (PowerShell on
+Windows) and install onloop from the release's wheel, in a virtual environment of its own:
 
 ```powershell
-$onloop = "C:\path\to\onloop\.venv\Scripts\onloop.exe"
-$env:ONLOOP_REGISTRY = "$HOME\onloop-guided\projects.json"
+python -m venv onloop-venv
+onloop-venv\Scripts\activate          # macOS or Linux: . onloop-venv/bin/activate
+pip install "onloop @ https://github.com/Zhihua-Zhong/onloop/releases/download/v0.8.0/onloop-0.8.0-py3-none-any.whl"
 ```
 
 Put a cap on the runs, so the run cannot spend more than you mean it to:
 
 ```powershell
-& $onloop budget --run-cap 12
+onloop budget --run-cap 12
 ```
 
 Start onloop:
 
 ```powershell
-& $onloop daemon start --port 8793
+onloop daemon start
 ```
 
-It answers `onloopd started as pid …`. No window opens.
+It answers `onloopd started as pid …` and the path of its log. No window opens.
 
 If onloop stops unexpectedly, it starts itself again after 30 seconds (then 60, then 120). After 4 stops in 10
-minutes it stays stopped and says why at the end of `$HOME\onloop-guided\onloopd\onloopd.log`; start it again with
-the same command. It does not start by itself when you sign in to Windows.
+minutes it stays stopped and says why at the end of that log; start it again with the same command. It does not start
+by itself when you sign in.
+
+To keep this run apart from another onloop on the same computer, set `ONLOOP_REGISTRY` to a project list of its own
+(for example `$env:ONLOOP_REGISTRY = "$HOME\onloop-guided\projects.json"`) and pass `--port` with a free port; use
+that port in the address below.
 
 ## 2. Make the project
 
-1. Open **http://127.0.0.1:8793** in your browser. Home shows **Start your first project**. <!-- scan:allow -->
+1. Open **http://localhost:8790** in your browser. Home shows **Start your first project**.
 2. Click **New project**.
 3. **Where is the project?** Click **Start from the demo template**. In **Folder**, type a folder that does not
-   exist yet, for example `C:\onloop-guided\demo-todo`. Leave **Name** as *demo to-do*. Click **Create the project**.
+   exist yet, for example `onloop-guided\demo-todo` in your home folder. Leave **Name** as *demo to-do*. Click **Create the project**.
 4. **Who works on it?** Keep **builder** and **reviewer** ticked. Click **Create the team**. Wait until both
    lines say *session ready* (about a minute), then click **Next: the goal**.
 5. **What is the goal?** Type the demo's goal in the box: *add tasks with due dates, list the overdue ones, and
@@ -90,7 +93,7 @@ Work then goes on more slowly. Nothing is wrong.
 Click **Stop driving** on the project's page, then stop onloop:
 
 ```powershell
-& $onloop daemon stop
+onloop daemon stop
 ```
 
 The demo folder and its `.onloop` ledger stay where you made them. Each change the roles made is in the folder's

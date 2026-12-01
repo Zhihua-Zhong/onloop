@@ -1,6 +1,6 @@
 # onloop documentation
 
-- [README](../README.md): what onloop is, what ships in 0.7.1 and what is in testing, and a quickstart
+- [README](../README.md): what onloop is, what ships in 0.8.0, and how to get started
 - [Governance on GitHub](governance.md): why the human is on the loop, and the policy, gate, audit, CODEOWNERS and
   agent identity, with the commands to set them up
 - [Concepts](concepts.md): policy, reserved classes, classification, the gate, the audit, agent identity, the
