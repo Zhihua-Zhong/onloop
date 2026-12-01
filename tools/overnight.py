@@ -2,16 +2,17 @@
 project, the reconcile loop, the carrier and its watchdog. Ready work is judged from outside, from the ledger only.
 
     python tools/overnight.py prepare BASE           the demo project under BASE, its team, its two-line roadmap
-    python tools/overnight.py run BASE [--hours 8] [--schedule FILE] [--run-cap 60]
+    python tools/overnight.py run BASE [--hours 8] [--schedule FILE] [--run-cap 60] [--start-at HH:MM]
     python tools/overnight.py report BASE            the report again, from BASE/overnight-log.jsonl
 
 BASE holds everything: BASE/registry/projects.json (a project list of its own: ONLOOP_REGISTRY), the hub's state under
-BASE/registry/onloopd, and the project at BASE/demo-todo. Port 8793. Nothing outside BASE is written, nothing is
+BASE/registry/onloopd, and the project at BASE/demo-todo. Port 8792 (`--port`; 8790 and 8793 are other hubs'). Nothing outside BASE is written, nothing is
 deleted, and no scheduled task is created: the keeper below stands in for the OS scheduler (`--keeper script`), or the
 person registers a task of their own and passes `--keeper task`.
 
 prepare makes two model calls (one session per role); run makes the roles' runs, never more than the run cap. The run
-stops at once, and stops the hub, when the plan's seven-day figure reaches STOP_SEVEN_DAY.
+stops at once, and stops the hub, when the plan's seven-day figure reaches `--stop-at` (STOP_SEVEN_DAY by default; the
+lead paces the week at 100/7 % a day, so a night on day 1 stops at 0.14), or when the run cap is used.
 
 The fault schedule (a JSON list, written before the run; FAULTS below is the default):
   blocked      line A's first milestone needs the person's approval of a file format; nobody answers it
@@ -40,7 +41,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from onloop import procs  # noqa: E402
 from onloop.tasks import headline  # noqa: E402
 
-PORT = 8793
+PORT = 8792  # --port sets it; never 8790 (the dogfood) or 8793 (the lead's hub)
 STOP_SEVEN_DAY = 0.95
 CYCLE_S = 60  # the judge's cycle; onloopd ticks every 10 s
 IDLE_LIMIT_S = 2 * CYCLE_S  # a ready milestone idle this long with no stated reason is a failure
@@ -297,10 +298,30 @@ def pid_of(folder: pathlib.Path) -> int | None:
         return None
 
 
-def run(base: pathlib.Path, hours: float, schedule: list[dict[str, Any]], run_cap: int, keeper: str) -> None:
+def seconds_until(hhmm: str, now: dt.datetime) -> float:
+    """Seconds from `now` (local, aware) to the next `hhmm` in local time: today if it is still ahead, else 0 (a start
+    time just past starts at once; it never waits a day)."""
+    h, m = (int(x) for x in hhmm.split(":"))
+    at = now.replace(hour=h, minute=m, second=0, microsecond=0)
+    return max(0.0, (at - now).total_seconds())
+
+
+def run(
+    base: pathlib.Path,
+    hours: float,
+    schedule: list[dict[str, Any]],
+    run_cap: int,
+    keeper: str,
+    start_at: str | None = None,
+    stop_at: float = STOP_SEVEN_DAY,
+) -> None:
     p = paths(base)
+    if start_at:  # the night begins at a set time: wait here, windowless, before anything starts
+        wait = seconds_until(start_at, dt.datetime.now().astimezone())
+        print(f"waiting {wait / 60:.0f} min, until {start_at} local time", flush=True)
+        time.sleep(wait)
     log = Log(p["log"])
-    log("start", hours=hours, run_cap=run_cap, keeper=keeper, schedule=schedule)
+    log("start", hours=hours, run_cap=run_cap, keeper=keeper, stop_at=stop_at, schedule=schedule)
     print(onloop(base, "budget", "--run-cap", str(run_cap)))
     if not healthy():
         print(onloop(base, "daemon", "start", "--port", str(PORT)))
@@ -319,7 +340,7 @@ def run(base: pathlib.Path, hours: float, schedule: list[dict[str, Any]], run_ca
         now = time.time()
         s = read(p["ledger"])
         sd = seven_day(s)
-        if sd is not None and sd >= STOP_SEVEN_DAY:
+        if sd is not None and sd >= stop_at:
             log("stop: the seven-day figure reached the limit", seven_day=sd)
             print(onloop(base, "daemon", "stop"))
             break
@@ -499,12 +520,13 @@ def _count(xs: Any) -> dict[str, int]:
     return out
 
 
-def main() -> None:
+def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("prepare", "run", "report"):
         sp = sub.add_parser(name)
         sp.add_argument("base", type=pathlib.Path)
+        sp.add_argument("--port", type=int, default=PORT, help=f"the hub's port (default {PORT})")
         if name == "run":
             sp.add_argument("--hours", type=float, default=8.0)
             sp.add_argument(
@@ -512,13 +534,28 @@ def main() -> None:
             )
             sp.add_argument("--run-cap", type=int, default=60)
             sp.add_argument("--keeper", choices=("script", "task"), default="script")
-    a = ap.parse_args()
+            sp.add_argument("--start-at", help="HH:MM local time: wait until then before the run starts")
+            sp.add_argument(
+                "--stop-at",
+                type=float,
+                default=STOP_SEVEN_DAY,
+                help="stop when the plan's seven-day figure reaches this share (default %(default)s)",
+            )
+    return ap
+
+
+def main(argv: list[str] | None = None) -> None:
+    global PORT
+    a = parser().parse_args(argv)
+    if a.port in (8790, 8793):
+        raise SystemExit(f"port {a.port} is another hub's (8790 the dogfood, 8793 the lead's); use 8792")
+    PORT = a.port
     base = a.base.resolve()
     if a.cmd == "prepare":
         prepare(base)
     elif a.cmd == "run":
         schedule = json.loads(a.schedule.read_text(encoding="utf-8")) if a.schedule else FAULTS
-        run(base, a.hours, schedule, a.run_cap, a.keeper)
+        run(base, a.hours, schedule, a.run_cap, a.keeper, a.start_at, a.stop_at)
     else:
         report(base)
 

@@ -50,4 +50,28 @@ def test_the_plans_figure_is_the_last_runs_and_a_wait_is_its_last_reason():
 def test_the_default_schedule_has_every_fault_the_plan_names():
     kinds = {f["kind"] for f in overnight.FAULTS}
     assert kinds == {"blocked", "kill_role", "kill_driver", "kill_hub", "restart", "throttle"}
-    assert overnight.STOP_SEVEN_DAY == 0.95 and overnight.PORT == 8793
+    assert overnight.STOP_SEVEN_DAY == 0.95 and overnight.PORT == 8792
+
+
+def test_the_port_and_the_start_time_are_options():
+    """The night of 2026-12-01: 8793 is the lead's own hub and 8790 the dogfood, so the run takes --port (8792 by
+    default) and refuses theirs; --start-at waits until a local time, and a time just past starts at once."""
+    import datetime as dt
+
+    import pytest
+
+    a = overnight.parser().parse_args(
+        ["run", "x", "--port", "8792", "--start-at", "22:00", "--run-cap", "60"]
+    )
+    assert (a.port, a.start_at, a.run_cap, a.keeper) == (8792, "22:00", 60, "script")
+    assert a.stop_at == 0.95  # the default; the lead's daily pace sets it per night
+    b = overnight.parser().parse_args(["run", "x", "--stop-at", "0.14"])
+    assert b.stop_at == 0.14
+    assert overnight.parser().parse_args(["prepare", "x"]).port == 8792
+    for taken in ("8790", "8793"):
+        with pytest.raises(SystemExit, match="another hub"):
+            overnight.main(["prepare", "x", "--port", taken])
+    tz = dt.timezone(dt.timedelta(hours=9))
+    now = dt.datetime(2026, 12, 1, 19, 30, tzinfo=tz)
+    assert overnight.seconds_until("22:00", now) == 2.5 * 3600
+    assert overnight.seconds_until("19:00", now) == 0
