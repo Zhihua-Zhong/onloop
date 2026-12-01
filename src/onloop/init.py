@@ -14,12 +14,20 @@ DEFAULT_INSTALL_SPEC = f"onloop @ git+https://github.com/Zhihua-Zhong/onloop@v{_
 DOT_DIRS = {"dot_github": ".github"}  # a leading-dot directory cannot ship reliably inside a wheel
 
 
+# Not starter files: the wizard's project templates (wizard.py) live under templates/projects, and an installed package
+# has its byte-compiled files beside any .py (pip compiles the demo template's), which are not text.
+SKIP_DIRS = {"__pycache__"}
+SKIP_TOP = {"projects"}
+
+
 def _template_files():
     root = files("onloop") / "templates"
     stack = [(root, pathlib.PurePosixPath())]
     while stack:
         node, rel = stack.pop()
         for child in sorted(node.iterdir(), key=lambda c: c.name):
+            if child.is_dir() and (child.name in SKIP_DIRS or (not rel.parts and child.name in SKIP_TOP)):
+                continue
             name = DOT_DIRS.get(child.name, child.name) if child.is_dir() else child.name
             if child.is_dir():
                 stack.append((child, rel / name))

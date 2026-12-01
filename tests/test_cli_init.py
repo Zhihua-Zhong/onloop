@@ -263,3 +263,25 @@ def test_the_default_install_spec_is_the_package_version():
     from onloop import init
 
     assert init.DEFAULT_INSTALL_SPEC.endswith(f"@v{__version__}")
+
+
+def test_init_writes_only_starter_files_from_an_installed_package(tmp_path, monkeypatch):
+    """The release check of 0.8.0 (CI): installed by pip, the package has __pycache__/*.pyc beside the demo template's
+    .py files, and init read every file under templates/ as text, so it failed; it also wrote the wizard's demo
+    project into a new team's repository. init writes the starter files only."""
+    import pathlib
+    import shutil
+    from importlib.resources import files
+
+    from onloop import init as init_mod
+
+    pkg = tmp_path / "pkg"
+    shutil.copytree(pathlib.Path(str(files("onloop") / "templates")), pkg / "templates")
+    for sub in ("projects/demo-todo/__pycache__", "__pycache__"):
+        (pkg / "templates" / sub).mkdir(parents=True, exist_ok=True)
+        (pkg / "templates" / sub / "x.cpython-313.pyc").write_bytes(b"\xf3\r\r\n\x00\x00")
+    monkeypatch.setattr(init_mod, "files", lambda name: pkg)
+    names = [str(rel) for rel, _ in init_mod._template_files()]
+    assert names and not any("projects" in n.split("/")[0] or n.endswith(".pyc") for n in names)
+    init_mod.init(tmp_path / "team", human="owner-a", reviewer="rev-bot", agents="agent-bot")
+    assert not (tmp_path / "team" / "projects").exists()
