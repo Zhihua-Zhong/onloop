@@ -6,7 +6,7 @@
   "description": "onloop's read-only UI: five views over the ledger API, served by onloopd. Local only.",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node scripts/stamp.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --test --experimental-strip-types test/*.test.ts",
     "e2e": "playwright test",

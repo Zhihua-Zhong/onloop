@@ -30,6 +30,10 @@ HEAD = "a" * 40
 # 0.7.0: no test calls the model. An onloopd a test starts runs with the smart layer off; the smart layer's own tests
 # use a recorded answer (tests/test_brief.py).
 os.environ["ONLOOP_SMART"] = "off"
+# 0.8.0: no test reads or writes the person's own project registry (decision 0022); an onloopd a test starts inherits it
+os.environ["ONLOOP_REGISTRY"] = os.path.join(
+    __import__("tempfile").mkdtemp(prefix="onloop-test-registry-"), "projects.json"
+)
 
 
 @pytest.fixture(autouse=True)

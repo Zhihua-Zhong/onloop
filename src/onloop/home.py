@@ -28,6 +28,7 @@ last event, not up to today, so its week is its own last week.
 
 from __future__ import annotations
 
+import json
 import statistics
 from typing import Any
 
@@ -70,11 +71,37 @@ def _delta(now_v: float | None, before: float | None, young: bool) -> float | No
     return round(now_v - before, 3)
 
 
+def _closed(ledger: Any, start: str, end: str) -> list[dict[str, Any]]:
+    """The milestones that closed on evidence in [start, end) and are closed still: what a local project delivers
+    (decision 0022). In the merges' shape, so one count serves both."""
+    last: dict[str, str] = {}
+    closed_at: dict[str, str] = {}
+    for r in ledger.select(
+        "SELECT kind, payload, ts_system FROM events WHERE kind IN ('milestone.closed', 'milestone.reopened') "
+        "AND ts_system < ? ORDER BY seq",
+        (end,),
+    ):
+        p = r["payload"] if isinstance(r["payload"], dict) else json.loads(r["payload"] or "{}")
+        mid = p.get("milestone")
+        last[mid] = r["kind"]
+        if r["kind"] == "milestone.closed":
+            closed_at[mid] = r["ts_system"]
+    return [
+        {"pr": mid, "title": f"milestone {mid}", "t": closed_at[mid]}
+        for mid, k in last.items()
+        if k == "milestone.closed" and start <= closed_at[mid] < end
+    ]
+
+
 def _numbers(ledger: Any, start: str, end: str, young: bool) -> dict[str, Any]:
     before = ev.shift_ts(start, -WEEK_S)
     days = _days(end)
-    merged = derive.merged(ledger, start, end)
-    merged_before = derive.merged(ledger, before, start)
+    roadmap = bool(ledger.select("SELECT 1 FROM events WHERE kind = 'roadmap.accepted' LIMIT 1"))
+    # one unit, never both summed: merges where a code host's merges are read, else milestones closed on evidence
+    by_merge = bool(ledger.select("SELECT 1 FROM events WHERE kind = 'pr.merged' LIMIT 1")) or not roadmap
+    count = derive.merged if by_merge else _closed
+    merged = count(ledger, start, end)
+    merged_before = count(ledger, before, start)
     waited = derive.hours_waited(ledger, start, end)
     waited_before = derive.hours_waited(ledger, before, start)
     tok = sum(derive.tokens(ledger, start, end).values())
@@ -88,7 +115,9 @@ def _numbers(ledger: Any, start: str, end: str, young: bool) -> dict[str, Any]:
             "last_week": len(merged_before),
             "delta": _delta(len(merged), len(merged_before), young),
             "by_day": [sum(1 for m in merged if a <= m["t"] < b) for a, b in days],
-            "recorded": any_merge,  # False: this ledger has never seen a merge (no code host connected)
+            # False: nothing here can be delivered yet (no roadmap accepted, no code host's merges read)
+            "recorded": any_merge or roadmap,
+            "unit": "milestone" if roadmap and not any_merge else "change",
             "items": [{"ref": m["pr"], "title": m["title"] or m["pr"], "at": m["t"]} for m in merged],
         },
         "waited_h": {
@@ -135,14 +164,20 @@ def _turn_ends(ledger: Any, start: str, end: str) -> dict[str, list[str]]:
     return out
 
 
-def _unusual(ledger: Any, end: str) -> list[dict[str, Any]]:
+def _unusual(ledger: Any, end: str, held: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """What is unusual this week. A quiet spell with a stated reason is never one: a held role is skipped, and a wait
+    across the project (the run cap, the plan's usage warning) explains every role's quiet (the guided run: "both
+    quiet for hours" while the run cap was reached)."""
+    held = held or []
+    explained = {h["role"] for h in held}
+    project_wide = any(h.get("kind") in ("global_budget", "usage_throttle") for h in held)
     read_from = ev.shift_ts(end, -READ_S)
     week_from = ev.shift_ts(end, -WEEK_S)
     found: list[dict[str, Any]] = []
 
     # quiet: how long since the role's last turn, against its usual longest quiet in a day
     for role, ends in _turn_ends(ledger, read_from, end).items():
-        if len(ends) < MIN_TURNS:
+        if len(ends) < MIN_TURNS or project_wide or role in explained:
             continue
         longest: dict[str, float] = {}
         for a, b in zip(ends, ends[1:], strict=False):
@@ -247,11 +282,25 @@ def _lanes(ledger: Any, start: str, end: str) -> dict[str, Any]:
 
 
 def _brief(
-    numbers: dict[str, Any], decisions: dict[str, Any], unusual: list[dict[str, Any]], young: bool
+    numbers: dict[str, Any],
+    decisions: dict[str, Any],
+    unusual: list[dict[str, Any]],
+    young: bool,
+    held: list[dict[str, Any]] | None = None,
 ) -> list[str]:
     """Plain sentences from the facts, until the smart layer writes the brief (plan, section 3): no number in them that
-    the page does not show."""
+    the page does not show. A stated wait comes first: it is what the person can act on."""
     out = []
+    for words in dict.fromkeys(h["words"] for h in held or []):  # one sentence per reason, in order
+        same = [h for h in held or [] if h["words"] == words]
+        if any(
+            h.get("kind") in ("global_budget", "usage_throttle") for h in same
+        ):  # the whole project: its words
+            out.append(f"{words[:1].upper()}{words[1:]}.")
+        else:
+            out.append(
+                f"{' and '.join(h['role'] for h in same)} {'waits' if len(same) == 1 else 'wait'}: {words}."
+            )
     n, items = decisions["waiting_on_you"], decisions["items"]
     if n == 0:
         out.append("Nothing waits on you.")
@@ -269,7 +318,14 @@ def _brief(
         )
     d = numbers["delivered"]
     if not d["recorded"]:
-        out.append("No merge is recorded yet: connect the code host's ingest to count what was delivered.")
+        out.append("Nothing is delivered yet: closed milestones and merged changes are counted here.")
+    elif d["unit"] == "milestone":
+        tail = "" if young else f", against {d['last_week']} the week before"
+        if d["value"]:
+            word = "milestone" if d["value"] == 1 else "milestones"
+            out.append(f"{d['value']} {word} closed on evidence in the last 7 days{tail}.")
+        else:
+            out.append("No milestone closed in the last 7 days.")
     else:
         word = "change" if d["value"] == 1 else "changes"
         tail = "" if young else f", against {d['last_week']} the week before"
@@ -287,17 +343,19 @@ def build(ledger: Any, now: str, end: str | None = None) -> dict[str, Any]:
     young = first is None or first > ev.shift_ts(end, -READ_S)  # less than two weeks of data: no comparison
     numbers = _numbers(ledger, start, end, young)
     decisions = _decisions(ledger, end)
-    unusual = _unusual(ledger, end)
+    held = derive.waits(ledger, end)
+    unusual = _unusual(ledger, end, held)
     return {
         "now": now,
         "from": start,
         "to": end,
         "frozen": end != now,
         "young": young,
-        "brief": {"facts": _brief(numbers, decisions, unusual, young), "generated": None},
+        "brief": {"facts": _brief(numbers, decisions, unusual, young, held), "generated": None},
         "numbers": numbers,
         "decisions": decisions,
         "unusual": unusual,
+        "held": held,  # why a role's due work is held back now (decision 0021)
         "lanes": _lanes(ledger, start, end),
     }
 

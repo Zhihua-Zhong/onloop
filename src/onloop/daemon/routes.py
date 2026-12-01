@@ -23,20 +23,25 @@ class Routes:
     def __init__(self, ledger: Ledger, lock: threading.Lock):
         self._ledger = ledger
         self._lock = lock
-        self._routes: list[tuple[str, Handler]] = []
+        self._routes: list[tuple[str, Handler, bool]] = []
 
-    def add(self, prefix: str, handler: Handler) -> None:
+    def add(self, prefix: str, handler: Handler, *, locked: bool = True) -> None:
+        """`locked=False` only for a route that never writes this ledger under its lock (the projects API)."""
         if not prefix.startswith(WRITE_PREFIXES) or not prefix.endswith("/"):
             raise ValueError(
                 f"a write route is under {', '.join(WRITE_PREFIXES)} and ends with '/': {prefix!r}"
             )
-        self._routes.append((prefix, handler))
+        self._routes.append((prefix, handler, locked))
 
-    def post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
-        for prefix, handler in sorted(self._routes, key=lambda r: -len(r[0])):
+    def post(self, path: str, body: dict[str, Any], target: Any = None) -> dict[str, Any]:
+        """`target` (ledger, lock): another project's ledger on a hub (decision 0022); None: this onloopd's own."""
+        ledger, lock = target if target is not None else (self._ledger, self._lock)
+        for prefix, handler, locked in sorted(self._routes, key=lambda r: -len(r[0])):
             if path.startswith(prefix):
-                with self._lock:
-                    return handler(self._ledger, path[len(prefix) :], body)
+                if not locked:
+                    return handler(ledger, path[len(prefix) :], body)
+                with lock:
+                    return handler(ledger, path[len(prefix) :], body)
         if path.startswith("/messages/"):
             raise WriteRefused(
                 404, "messages are off: no carrier configured (a carrier: block in onloopd.yaml)"

@@ -38,7 +38,7 @@ from ..detect import core as detect
 from ..detect import event_fired, no_outcome, pr_expiry, reconcile, same_goal, schedules, wakers
 from ..ingest import github as github_ingest
 from ..overlay.ledger import Ledger
-from . import hook_receiver, jobs, otlp, sessions_route, sources, task_returns, token
+from . import hook_receiver, instance, jobs, otlp, sessions_route, sources, task_returns, token
 from . import server as srv
 from .config import OnloopdConfig
 from .routes import Routes
@@ -80,6 +80,14 @@ class DaemonConfig:
     detectors: list[tuple[str, Any]] | None = None  # for tests: in place of DETECTORS
     probes: dict[str, Any] | None = None  # for tests: in place of the default waker probes
     adapters: dict[str, Any] | None = None  # for tests: in place of the adapters onloopd.yaml declares
+    # started with --ledger or $ONLOOP_LEDGER (decision 0022): it never switches projects. Only `onloop daemon run`
+    # with neither, on the registry's driven project, sets this False
+    fixed: bool = True
+    # a project's driver under the hub onloopd's supervisor (decision 0022): no server and no port of its own. Its
+    # heartbeat names the hub's port and its token file holds the hub's token, so its roles' hooks reach the hub
+    hub_port: int | None = None
+    hub_token: str | None = None
+    shared: Any = None  # the global budget across driven projects (budget.Shared), for the carrier
 
     @property
     def state_dir(self) -> pathlib.Path:
@@ -232,7 +240,7 @@ def _read_adapters(ledger: Ledger, cfg: DaemonConfig, now: str) -> list[dict[str
     return [o for o in out if o.get("events")]
 
 
-def _write_heartbeat(cfg: DaemonConfig, port: int, ledger: Ledger, res: TickResult) -> None:
+def _write_heartbeat(cfg: DaemonConfig, port: int, ledger: Ledger, res: TickResult, failed: int = 0) -> None:
     beat = {
         "pid": os.getpid(),
         "port": port,
@@ -242,8 +250,29 @@ def _write_heartbeat(cfg: DaemonConfig, port: int, ledger: Ledger, res: TickResu
         "imported": res.imported,
         "detected": res.detected,
         "errors": res.errors,
+        "heartbeat_failures": failed,
     }
     fsutil.write_atomic(cfg.state_dir / HEARTBEAT_FILE, json.dumps(beat, sort_keys=True) + "\n", newline="\n")
+
+
+class Heartbeats:
+    """The heartbeat file, written each tick. A write that fails (the file held open by a reader, antivirus, the
+    indexer, past fsutil's retries) is logged and counted, never fatal: a missed heartbeat is the watchdog's business
+    (the guided run: one PermissionError here ended the hub). The count goes into the next heartbeat written."""
+
+    def __init__(self, cfg: DaemonConfig, port: int, ledger: Ledger, lock: threading.Lock, say: Any):
+        self.cfg, self.port, self.ledger, self.lock, self.say = cfg, port, ledger, lock, say
+        self.failed = 0
+
+    def write(self, res: TickResult) -> bool:
+        try:
+            with self.lock:
+                _write_heartbeat(self.cfg, self.port, self.ledger, res, failed=self.failed)
+            return True
+        except Exception as e:  # noqa: BLE001 - the heartbeat is a file; its failure is reported, not fatal
+            self.failed += 1
+            self.say(f"onloopd: heartbeat not written ({self.failed} so far): {type(e).__name__}: {e}"[:300])
+            return False
 
 
 def _read_beat(state: pathlib.Path) -> dict[str, Any] | None:
@@ -335,6 +364,28 @@ def run(cfg: DaemonConfig, *, say: Callable[[str], None] = print) -> int:
         if other and other != os.getpid() and procs.pid_alive(other):
             say(f"onloopd: already running as pid {other} ({pid_path})")
             return 2
+    # one onloopd per ledger from here on, before the ledger is opened: the pid file above is written only once
+    # onloopd is listening, so a second start during the first one's startup is stopped here (decision 0021)
+    held, holder = instance.acquire(state)
+    if held is None:
+        who = f"pid {holder}" if holder else "another process"
+        say(f"onloopd: already running as {who}, still starting or stopping ({state / instance.LOCK_FILE})")
+        return 2
+    try:
+        return _run_locked(cfg, say, host, state, pid_path, stop_path)
+    finally:
+        held.release()
+
+
+def _run_locked(
+    cfg: DaemonConfig,
+    say: Callable[[str], None],
+    host: str,
+    state: pathlib.Path,
+    pid_path: pathlib.Path,
+    stop_path: pathlib.Path,
+) -> int:
+    """`run`, once this process holds the ledger's instance lock."""
     stop_path.unlink(missing_ok=True)
     stopping = threading.Event()
 
@@ -364,7 +415,15 @@ def run(cfg: DaemonConfig, *, say: Callable[[str], None] = print) -> int:
         say(f"onloopd: logged {spooled} hook event(s) spooled while it was away")
     gap = jobs.boot_gap(ledger, _read_beat(state), ledger.now())
     if gap:
-        say(f"onloopd: it was down from {gap['from']} to {gap['to']} ({gap['cause'] or 'cause unknown'})")
+        from . import keeper
+
+        kept = keeper.status(state)
+        cause = gap["cause"] or (
+            f"it ended with exit {kept['last_exit']}, and its keeper started it again"
+            if kept and not kept.get("gave_up") and kept.get("at", "") >= gap["from"]
+            else "cause unknown"
+        )
+        say(f"onloopd: it was down from {gap['from']} to {gap['to']} ({cause})")
     try:
         adapter_set = load_adapters(cfg.watch.adapters)
     except Exception as e:  # noqa: BLE001 - an adapter that does not load stops onloopd before it starts (fail closed)
@@ -393,10 +452,40 @@ def run(cfg: DaemonConfig, *, say: Callable[[str], None] = print) -> int:
         from . import messages_route
 
         routes.add("/messages/", messages_route.make(cfg.watch.carrier.message_retention_s))
-    secret, warning = token.issue(state)
+    from . import project_route
+
+    projects = None
+    supervisor = None
+    if cfg.hub_port is None:
+        if not cfg.fixed:
+            from . import supervisor as sup
+
+            supervisor = sup.Supervisor(cfg, say=say)
+        projects = project_route.ProjectsAPI(
+            cfg.ledger,
+            cfg.fixed,
+            claude=cfg.watch.carrier.claude if cfg.watch.carrier is not None else CarrierConfig().claude,
+            supervisor=supervisor,
+            own_driven=cfg.watch.carrier is not None,  # its own carrier runs this ledger's roles
+        )
+        routes.add("/projects/", projects.handle, locked=False)  # it never writes this ledger under its lock
+    from .. import email_signin
+    from . import notify_route
+
+    channel = None
+    if cfg.hub_port is None:  # the person's channel lives with the onloopd that serves the pages
+        channel = email_signin.Channel(
+            email_signin.Client.from_config(cfg.watch.email), ledger, state, 0, write_lock=write_lock
+        )
+        routes.add("/notify/", notify_route.make(channel), locked=False)  # it takes the lock only to log
+    secret, warning = token.issue(state, token=cfg.hub_token)
     if warning:
         say(f"onloopd: warning: {warning}")
+    server = None
+    thread = None
     try:
+        if cfg.hub_port is not None:
+            raise _NoServer
         server = srv.make_server(
             reader,
             port=cfg.port,
@@ -413,32 +502,66 @@ def run(cfg: DaemonConfig, *, say: Callable[[str], None] = print) -> int:
                 cfg.watch.carrier.claude if cfg.watch.carrier is not None else CarrierConfig().claude,
                 cfg.watch.smart,
             ),
+            projects=projects,
         )
+    except _NoServer:
+        pass  # a driver: the hub serves this project's pages and takes its hooks
     except srv.PortInUse as e:
         say(f"onloopd: does not start: {e}")
         reader.close()
         ledger.close()
         return 2
-    port = server.server_address[1]
-    thread = threading.Thread(target=server.serve_forever, name="onloopd-http", daemon=True)
-    thread.start()
-    carrier_thread = None
+    if server is not None:
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, name="onloopd-http", daemon=True)
+        thread.start()
+        if projects is not None:
+            projects.hub_port = port
+        if channel is not None:
+            channel.port = port  # the sign-in's redirect is this port's /oauth/callback
+            server.notify = channel
+        if supervisor is not None:
+            supervisor.start(port, secret)
+    else:
+        port = int(cfg.hub_port)
+    dog = None
     if cfg.watch.carrier is not None:
         from ..carrier import loop as carrier_loop
+        from . import watchdog
 
-        carrier = carrier_loop.Carrier(ledger, cfg.watch.carrier, state, lock=write_lock, say=say)
+        carrier = carrier_loop.Carrier(
+            ledger, cfg.watch.carrier, state, lock=write_lock, say=say, shared=cfg.shared
+        )
         for note in carrier.boot():
             say(f"onloopd: carrier: {note}")
-        carrier_thread = threading.Thread(
-            target=carrier_loop.run_thread,
-            args=(carrier, stopping),
-            kwargs={"say": say},
-            name="onloopd-carrier",
-            daemon=True,
-        )
-        carrier_thread.start()
+
+        def carrier_thread() -> threading.Thread:
+            t = threading.Thread(
+                target=carrier_loop.run_thread,
+                args=(carrier, stopping),
+                kwargs={"say": say},
+                name="onloopd-carrier",
+                daemon=True,
+            )
+            t.start()
+            return t
+
+        dog = watchdog.Watchdog(carrier, write_lock, carrier_thread, say=say)  # starts the thread
+    drive_thread = _start_driver(cfg, ledger, write_lock, stopping, say)
     fsutil.write_atomic(pid_path, f"{os.getpid()}\n", newline="\n")
-    say(f"onloopd {__version__}: listening on http://{host}:{port}, ledger {cfg.ledger}, pid {os.getpid()}")
+    if cfg.hub_port is None:
+        say(
+            f"onloopd {__version__}: listening on http://{host}:{port}, ledger {cfg.ledger}, pid {os.getpid()}"
+        )
+        from . import ui as ui_mod
+
+        if ui_mod.build_state(server.ui_dir if server is not None else ui_mod.UI_DIR).get("fresh") is False:
+            say(
+                "onloopd: warning: the UI it serves was built from older sources than those beside it: "
+                "run `npm run build` in web/, then restart onloopd"
+            )
+    else:  # a driver serves nothing: its line says what it drives, and for which hub
+        say(f"onloopd {__version__}: driving {cfg.ledger} for the hub on port {port}, pid {os.getpid()}")
     from .. import brief
 
     brief.set_denylist(cfg.watch.smart_denylist)  # no prompt that matches it is sent (brief.denylist_hits)
@@ -450,7 +573,9 @@ def run(cfg: DaemonConfig, *, say: Callable[[str], None] = print) -> int:
         say,
     )
     ticks = 0
+    failed_ticks = 0
     last_tick = ledger.now()
+    beats = Heartbeats(cfg, port, ledger, write_lock, say)
     try:
         while not stopping.is_set():
             try:
@@ -468,20 +593,25 @@ def run(cfg: DaemonConfig, *, say: Callable[[str], None] = print) -> int:
                     res = tick(ledger, cfg, ingest_sources)
                     last_tick = ledger.now()
                 smart.tick(last_tick)  # outside the lock: it takes the lock for each of its own writes
+                if dog is not None:
+                    try:
+                        for did in dog.check():  # outside the lock too (decision 0021)
+                            say(f"onloopd: watchdog: {did}")
+                    except Exception as e:  # noqa: BLE001 - the watchdog must not take onloopd down
+                        say(f"onloopd: watchdog: {type(e).__name__}: {e}"[:300])
                 for err in res.errors:
                     say(f"onloopd: ingest: {err}")
-                with write_lock:
-                    _write_heartbeat(cfg, port, ledger, res)
+                beats.write(res)
             except sqlitedb.Locked as e:
                 # another process held the ledger's write lock through every attempt: this tick is skipped, not
                 # onloopd (counted in /health's receipts as a failed write). The heartbeat is still written, so a
                 # blocked tick never reads as a dead onloopd.
                 say(f"onloopd: tick skipped: {e}")
-                try:
-                    with write_lock:
-                        _write_heartbeat(cfg, port, ledger, TickResult(errors=[f"tick skipped: {e}"[:300]]))
-                except Exception as e2:  # noqa: BLE001 - the heartbeat is a file; its own failure is reported
-                    say(f"onloopd: heartbeat: {type(e2).__name__}: {e2}"[:300])
+                beats.write(TickResult(errors=[f"tick skipped: {e}"[:300]]))
+            except Exception as e:  # noqa: BLE001 - one failed tick is logged and counted; onloopd goes on
+                failed_ticks += 1
+                say(f"onloopd: tick failed ({failed_ticks} so far): {type(e).__name__}: {e}"[:300])
+                beats.write(TickResult(errors=[f"tick failed: {type(e).__name__}: {e}"[:300]]))
             ticks += 1
             if cfg.max_ticks is not None and ticks >= cfg.max_ticks:
                 break
@@ -493,11 +623,18 @@ def run(cfg: DaemonConfig, *, say: Callable[[str], None] = print) -> int:
                 stopping.wait(min(0.5, max(0.0, deadline - time.monotonic())))
     finally:
         stopping.set()
-        if carrier_thread is not None:
-            carrier_thread.join(timeout=60)  # a live run is ended by the kill of its job when onloopd exits
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
+        if dog is not None:
+            dog.thread.join(timeout=60)
+        if drive_thread is not None:
+            drive_thread.join(
+                timeout=60
+            )  # a check in flight is ended by its own time limit  # a live run is ended by the kill of its job when onloopd exits
+        if supervisor is not None:
+            supervisor.stop()  # each driver finishes its tick and stops; one that does not is stopped by its tree
+        if server is not None:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
         reader.close()
         ledger.close()
         stop_path.unlink(missing_ok=True)
@@ -505,6 +642,58 @@ def run(cfg: DaemonConfig, *, say: Callable[[str], None] = print) -> int:
             pid_path.unlink(missing_ok=True)
         say("onloopd: stopped")
     return 0
+
+
+def project_folder(ledger_path: pathlib.Path) -> pathlib.Path | None:
+    """The project whose ledger this is (decision 0022): <folder>/.onloop/ledger.db with <folder>/onloop.yaml. None for
+    any other ledger, the dogfood's among them: onloopd then drives no roadmap."""
+    state = ledger_path.resolve().parent
+    folder = state.parent
+    return folder if state.name == ".onloop" and (folder / "onloop.yaml").exists() else None
+
+
+def _start_driver(
+    cfg: DaemonConfig,
+    ledger: Ledger,
+    lock: threading.Lock,
+    stopping: threading.Event,
+    say: Callable[[str], None],
+) -> threading.Thread | None:
+    """The reconcile loop's thread (decision 0022), for a project's ledger with a carrier configured. Its own thread: a
+    check can run for minutes, and onloopd's own tick and heartbeat must not wait on it."""
+    folder = project_folder(cfg.ledger)
+    if folder is None or cfg.watch.carrier is None:
+        return None
+    from .. import drive
+
+    driver = drive.Driver(ledger, folder, lock)
+    last_notes: list[list[str]] = [[]]
+
+    def loop() -> None:
+        while not stopping.is_set():
+            try:
+                rep = driver.tick()
+                for mid in rep.sent:
+                    say(f"onloopd: drive: sent {mid}")
+                for mid in rep.closed:
+                    say(f"onloopd: drive: {mid} closed on evidence")
+                for mid in rep.reopened:
+                    say(f"onloopd: drive: {mid} reopened")
+                if rep.notes != last_notes[0]:  # once per change, not every pass
+                    for note in rep.notes:
+                        say(f"onloopd: drive: {note}")
+                    last_notes[0] = list(rep.notes)
+            except Exception as e:  # noqa: BLE001 - the loop must not take onloopd down
+                say(f"onloopd: drive: {type(e).__name__}: {e}"[:300])
+            stopping.wait(cfg.tick_s)
+
+    t = threading.Thread(target=loop, name="onloopd-drive", daemon=True)
+    t.start()
+    return t
+
+
+class _NoServer(Exception):
+    """A driver serves nothing: the hub onloopd serves its project's pages and takes its hooks."""
 
 
 def _read_pid(path: pathlib.Path) -> int | None:
@@ -521,6 +710,7 @@ def start_detached(
     timeout_s: float = 20.0,
     popen: Callable[..., Any] | None = None,
     python: str = sys.executable,
+    hub: bool = False,
 ) -> tuple[int, str]:
     """`onloop daemon start`: start `onloop daemon run` in the background and return once it has written its pid file.
 
@@ -533,8 +723,14 @@ def start_detached(
     old = _read_pid(state / PID_FILE)
     if old and procs.pid_alive(old):
         return 0, f"onloopd is already running as pid {old}"
+    starting = instance.holder(state)
+    if starting and procs.pid_alive(starting) and instance.acquire_probe(state):
+        return 0, f"onloopd is already starting or stopping as pid {starting}"
     log = state / LOG_FILE
-    argv = [python, "-m", "onloop", "daemon", "run", "--ledger", str(ledger), *(run_args or [])]
+    # a hub is started with no --ledger: given one, it would run that ledger alone (decision 0022). It is started
+    # under its keeper, which starts it again if it ends unexpectedly (keeper.py): nobody else keeps it alive
+    where = [] if hub else ["--ledger", str(ledger)]
+    argv = [python, "-m", "onloop", "daemon", "keep", *where, *(run_args or [])]
     kw: dict[str, Any] = {
         "stdin": subprocess.DEVNULL,
         "cwd": str(state),
@@ -562,13 +758,26 @@ def request_stop(state_dir: pathlib.Path, *, timeout_s: float = 30.0) -> tuple[i
     """Ask the onloopd whose pid file is in `state_dir` to stop, and wait for that pid to exit.
 
     Returns (exit code, message): 0 stopped cleanly, 1 not running, 3 had to be stopped by its process tree."""
+    from . import keeper
+
+    kept = keeper.stop(state_dir)  # first, so the keeper does not start it again
     pid = _read_pid(state_dir / PID_FILE)
     if not pid or not procs.pid_alive(pid):
+        if kept:
+            kpid = _read_pid(state_dir / keeper.PID_FILE)
+            end = time.monotonic() + timeout_s
+            while kpid and procs.pid_alive(kpid) and time.monotonic() < end:
+                time.sleep(0.2)
+            return 0, "onloopd was waiting to be started again by its keeper; the keeper stopped"
         return 1, f"onloopd is not running (no live pid in {state_dir / PID_FILE})"
     fsutil.write_atomic(state_dir / STOP_FILE, f"{pid}\n", newline="\n")
     end = time.monotonic() + timeout_s
     while time.monotonic() < end:
         if not procs.pid_alive(pid):
+            if kept:  # and its keeper, which ends when onloopd does
+                kpid = _read_pid(state_dir / keeper.PID_FILE)
+                while kpid and procs.pid_alive(kpid) and time.monotonic() < end:
+                    time.sleep(0.2)
             return 0, f"onloopd (pid {pid}) stopped"
         time.sleep(0.2)
     how = _kill_tree(pid)

@@ -80,6 +80,58 @@ def built(root: pathlib.Path) -> bool:
     return (root / INDEX).is_file()
 
 
+# The build's stamp (web/scripts/stamp.mjs writes it after `vite build`): the sha256 of the sources it was built from,
+# so a UI older than its sources is said, never served in silence (a hub restarted on new code once served the old UI
+# until the person forced a reload). The same files, in the same order, as stamp.mjs.
+SOURCES = (
+    "src",
+    "public",
+    "index.html",
+    "package.json",
+    "package-lock.json",
+    "vite.config.ts",
+    "tailwind.config.ts",
+    "postcss.config.js",
+    "tsconfig.json",
+)
+WEB_DIR = UI_DIR.parent.parent.parent / "web"  # a checkout's web/; absent in an installed wheel
+
+
+def sources_hash(web: pathlib.Path = WEB_DIR) -> str | None:
+    import hashlib
+
+    if not (web / "src").is_dir():
+        return None
+    files: list[str] = []
+    for name in SOURCES:
+        p = web / name
+        if p.is_file():
+            files.append(name)
+        elif p.is_dir():
+            files += [f.relative_to(web).as_posix() for f in p.rglob("*") if f.is_file()]
+    h = hashlib.sha256()
+    for rel in sorted(files):
+        h.update(rel.encode("utf-8"))
+        h.update(b"\0")
+        h.update((web / rel).read_bytes())
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def build_state(root: pathlib.Path = UI_DIR, web: pathlib.Path = WEB_DIR) -> dict[str, object]:
+    """The UI build onloopd serves: its stamp, and in a checkout whether it matches the sources beside it. `fresh`
+    None: no sources to compare with (an installed wheel) or no stamp (a build from before stamps)."""
+    import json
+
+    try:
+        stamp = json.loads((root / "build.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        stamp = None
+    now = sources_hash(web)
+    fresh = None if stamp is None or now is None else stamp.get("sources") == now
+    return {"built_at": (stamp or {}).get("built_at"), "fresh": fresh}
+
+
 def resolve(root: pathlib.Path, url_path: str) -> Static:
     """The file `url_path` names under `root`, never outside it."""
     if not built(root):

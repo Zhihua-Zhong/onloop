@@ -22,6 +22,7 @@ from typing import Any
 
 from . import derive
 from . import events as ev
+from .tasks import headline, plain_effect
 
 DONE_DAYS = 14  # how far back Decisions' Done list reaches
 MAX_CONTEXT = 8  # the most decisions a hook's context names
@@ -69,7 +70,13 @@ def card(t: dict[str, Any], asks: list[dict[str, Any]], now: str) -> dict[str, A
     resolved = t.get("resolution") is not None
     return {
         "id": t["id"],
-        "title": t.get("effect") or t.get("title") or t.get("ref") or t["id"],
+        "title": (
+            plain_effect(t["effect"], t.get("ref"))
+            if t.get("effect")
+            else (
+                t["title"] if t.get("title") and not str(t["title"]).startswith("outcome:") else headline(t)
+            )
+        ),
         "effect_text": t.get("effect"),  # the title is the effect until step 5 writes a short one
         "asked_by": t.get("author_role"),
         "askers": askers or ([t["author_role"]] if t.get("author_role") else []),

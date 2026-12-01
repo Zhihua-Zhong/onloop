@@ -39,6 +39,16 @@ async function chooseTheme(page: Page, theme: "light" | "dark" | "system") {
   await page.getByTestId(`theme-${theme}`).click();
 }
 
+test("with no project looked at, the switcher names the workspace these pages show", async ({ page }, info) => {
+  await page.goto("/#/");
+  const box = isPhone(info.project.name) ? page.getByTestId("drawer") : page.getByTestId("sidebar");
+  if (isPhone(info.project.name)) await page.getByTestId("menu").click();
+  // never "No project here": the demo ledger's workspace, which its carrier drives
+  await expect(box.getByTestId("switcher-name")).toHaveText("demo");
+  await expect(box.getByTestId("project-switcher")).toContainText("driven");
+  await expect(box.getByTestId("project-switcher")).not.toContainText("No project");
+});
+
 test("Home answers what needs me, how it went and what came out, and lists no rule alert", async ({ page }) => {
   await page.goto("/#/");
   // the demo serves the smart layer's recorded brief (tests/fixtures/brief), marked as written, with its facts' hash
@@ -143,11 +153,12 @@ test("Audit filters the timeline by kind and by subject, and pages back", async 
   const view = page.getByTestId("view-audit");
   await expect(page.getByTestId("event").first()).toBeVisible();
   await expect(view).toHaveAttribute("data-events", "100");
-  // The heartbeat's pings, one a minute, are one row with their count.
-  const counts = await page.locator('[data-testid="event"]', { hasText: "schedule:onloop-heartbeat" }).evaluateAll((els) => els.map((e) => Number(e.getAttribute("data-count"))));
-  expect(Math.max(...counts)).toBeGreaterThan(1); // folded into one row; how many fit depends on the carrier events around them
   await page.getByTestId("older").click();
   await expect.poll(async () => Number(await view.getAttribute("data-events"))).toBeGreaterThan(100);
+  // The heartbeat's pings, one a minute, are one row with their count. Read after paging back: the newest rows hold
+  // whatever the earlier tests wrote between the pings (a sign-in's events, a message), which splits the folds there.
+  const counts = await page.locator('[data-testid="event"]', { hasText: "schedule:onloop-heartbeat" }).evaluateAll((els) => els.map((e) => Number(e.getAttribute("data-count"))));
+  expect(Math.max(...counts)).toBeGreaterThan(1);
   if (await page.getByRole("button", { name: /^Filters/ }).isVisible()) await page.getByRole("button", { name: /^Filters/ }).click();
   await page.getByLabel("Kind").fill("role.paused");
   await page.getByRole("button", { name: "Filter", exact: true }).click();

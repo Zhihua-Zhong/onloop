@@ -943,6 +943,42 @@ KINDS_11 = {
     "hook.prompt_submit": "prompt submitted",
 }
 
+# The kinds 0.8.0 brings (decision 0021), with no schema change: events the carrier and onloopd's watchdog log (source
+# `carrier`), read by derive.waits and the pages. Why a role's due work waits, the run cap reached, and each verdict of
+# the watchdog.
+KINDS_0021 = {
+    "role.waiting": "role waiting",
+    "carrier.cap_reached": "run cap reached",
+    "watchdog.stalled": "carrier stalled",
+    "watchdog.restarted": "carrier restarted",
+    "watchdog.escalated": "watchdog escalated",
+    "watchdog.unexplained_wait": "unexplained wait",
+}
+
+# The kinds decision 0022 brings, with no schema change: a project created, its roadmap accepted and each role's session
+# created (source `config`, the person acting in the wizard), and the reconcile loop's milestone events (source
+# `carrier`).
+KINDS_0022 = {
+    "project.created": "project created",
+    "roadmap.accepted": "roadmap accepted",
+    "role.session_created": "role session created",
+    "milestone.sent": "milestone sent",
+    "milestone.observed": "milestone observed",
+    "milestone.closed": "milestone closed",
+    "milestone.reopened": "milestone reopened",
+}
+
+# The kinds decision 0023 brings, with no schema change: the email channel's sign-in, its verification, and each
+# notification sent or failed (source `config`, subject `notify:email`). Never a token or a code in a payload.
+KINDS_0023 = {
+    "notify.signed_in": "email signed in",
+    "notify.code_sent": "email code sent",
+    "notify.verified": "email verified",
+    "notify.signed_out": "email signed out",
+    "notify.sent": "notification sent",
+    "notify.failed": "notification failed",
+}
+
 MIGRATIONS: list[str] = [
     SCHEMA_1,
     SCHEMA_2,

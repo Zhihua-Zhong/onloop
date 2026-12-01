@@ -287,7 +287,7 @@ export const tasksApi = {
 
 // The page's task writes (decision 0013): evidence from a local user, never an approval. Same rules as a message.
 export async function uiPost(
-  path: "/ui/tasks/resolve" | "/ui/tasks/keep" | "/ui/tasks/withdraw" | "/ui/tasks/tidy" | "/ui/tasks/merge" | "/ui/tasks/unmerge" | "/ui/tasks/keep_apart" | "/ui/ask" | "/ui/visits",
+  path: "/ui/tasks/resolve" | "/ui/tasks/keep" | "/ui/tasks/withdraw" | "/ui/tasks/tidy" | "/ui/tasks/merge" | "/ui/tasks/unmerge" | "/ui/tasks/keep_apart" | "/ui/ask" | "/ui/visits" | `/ui/projects/${ProjectAction}` | `/ui/notify/${NotifyAction}`,
   body: Record<string, unknown>,
 ): Promise<unknown> {
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -349,6 +349,9 @@ export interface HomeDecision {
 
 export interface HomeUnusual { id: string; kind: "quiet" | "tokens" | "wait"; role: string; value: number; norm: number; title: string; text: string; at: string }
 
+// why a role's due work is held back now (decision 0021): derive.waits
+export interface Held { role: string; kind: string | null; reason: string; words: string; detail: string; until: string | null; since: string; due: number }
+
 export interface HomeLane { role: string; segments: [string, string, string][]; turns: string[]; turn_count: number }
 
 export interface HomeModel {
@@ -359,12 +362,13 @@ export interface HomeModel {
   young: boolean;
   brief: { facts: string[]; generated: null | { text: string } };
   numbers: {
-    delivered: { value: number; last_week: number; delta: number | null; by_day: number[]; recorded: boolean; items: { ref: string; title: string; at: string }[] };
+    delivered: { value: number; last_week: number; delta: number | null; by_day: number[]; recorded: boolean; unit?: "milestone" | "change"; items: { ref: string; title: string; at: string }[] };
     waited_h: { value: number; last_week: number; delta: number | null; by_day: number[] };
     cost_per_delivery: { value: number | null; tokens: number; last_week: number | null; delta_pct: number | null; by_day: number[] };
   };
   decisions: { waiting_on_you: number; oldest_s: number | null; count: number; items: HomeDecision[]; rule_asks: number };
   unusual: HomeUnusual[];
+  held: Held[];
   lanes: { from: string; to: string; lanes: HomeLane[] };
 }
 
@@ -396,7 +400,7 @@ export const homeApi = {
 
 // -- 0.7.0: Agents and the Timeline (src/onloop/agents.py, src/onloop/timeline_page.py) ------------------------------
 
-export type AgentState = "working" | "waiting" | "idle" | "paused" | "stopped";
+export type AgentState = "working" | "waiting" | "idle" | "paused" | "stopped" | "not_started";
 
 export interface AgentCard {
   role: string;
@@ -406,6 +410,7 @@ export interface AgentCard {
   command?: string;
   since?: string;
   on_now: string | null;
+  held: Held | null;
   model: string | null;
   turns: number;
   turns_before: number;
@@ -448,3 +453,140 @@ export const agentsApi = {
   one: (role: string) => get<AgentDetailModel>(`/api/agents/${encodeURIComponent(role)}`),
   timeline: (days: number) => get<TimelineModel>(`/api/timeline?days=${days}`),
 };
+
+// -- 0.8.0: projects, the wizard and a project's Home (decision 0022; src/onloop/project_view.py) --------------------
+
+export type ProjectAction = "detect" | "create" | "import" | "goal" | "propose" | "roadmap" | "team" | "start" | "stop" | "budget" | "open_folder" | "mkdir" | "role_template";
+export type DriverState = "starting" | "running" | "restarting" | "given_up";
+export interface Driver { state: DriverState; pid: number | null; restarts: number }
+export interface ProjectEntry { id: string; folder: string; name: string; archived: boolean; driven: boolean; here: boolean; driver: Driver | null }
+export interface ProjectsModel {
+  projects: ProjectEntry[];
+  driven: string[];
+  here: string | null;
+  looked_at?: string | null; // the project these pages are about: chosen, else driven, else the first
+  own?: { name: string; state: "observed" | "driven" } | null; // with no project looked at: this onloopd's own ledger
+  fixed: boolean;
+  max_driven: number;
+  templates: Record<string, { responsibility: string; does?: string; pick?: string; temperament: string; tools: string[]; custom?: boolean }>;
+  starters: Record<string, string>;
+}
+export type CriterionKind = "tests" | "check" | "review" | "file";
+export interface Criterion { kind: CriterionKind; value: string }
+export interface Estimate { o: number; m: number; p: number }
+export interface MilestoneSpec { id: string; title: string; exit: Criterion[]; depends_on: string[]; owner?: string | null; estimate?: Estimate | null }
+export type MilestoneState = "closed" | "waits_on_you" | "vacuous" | "in_flight" | "checking" | "after" | "ready" | "planned";
+export interface Milestone extends MilestoneSpec {
+  state: MilestoneState;
+  sends: number;
+  closed_at: string | null;
+  false: { criterion: string; reason: string; message: string }[];
+  decisions: { id: string; title: string | null; from: string | null }[];
+  evidence?: { at: string; as_closed?: boolean; changed_since?: boolean; checks: EvidenceCheck[] } | null;
+  now?: { role: string; words: string; at: string; age_s: number } | null;
+  change?: { files: { status: "added" | "deleted" | "changed"; path: string }[] } | null;
+}
+export interface FoldersModel { path: string; parent: string | null; folders: { name: string; path: string }[]; more: boolean; places: { label: string; path: string }[] }
+export interface EvidenceCheck { criterion: string; status: "True" | "False" | "Unknown"; reason: string; message: string; at: string; turn: string | null }
+export interface ChecklistStep { key: string; title: string; do: string; see: string; alone: string; done_at: string | null; next: boolean }
+export interface ProjectModel {
+  id: string;
+  here: boolean;
+  now?: string;
+  folder?: string;
+  run_hint?: string | null;
+  name: string;
+  goal?: string | null;
+  driven?: boolean;
+  accepted?: boolean;
+  problem?: string;
+  progress?: { closed: number; total: number; left_h: { low: number; high: number; expected: number; basis?: "plan" | "actuals"; from: { id: string; took_h: number; planned_h: number }[] } | null; critical: string[] };
+  milestones?: Milestone[];
+  in_the_way?: { kind: "decision" | "vacuous" | "check"; milestone: string; title: string; id?: string }[];
+  roles?: { name: string; responsibility: string | null; template: string | null }[];
+  checklist?: ChecklistStep[];
+  held?: Held[];
+  driver?: Driver | null;
+  to_drive?: { words: string; step: string } | null;
+}
+export interface Found {
+  folder: string;
+  exists: boolean;
+  empty: boolean;
+  language: string | null;
+  test_command: string | null;
+  ci: string[];
+  git: { repo: boolean; branch?: string | null; clean?: boolean };
+  has_onloop_yaml: boolean;
+  files: number;
+  notes: string[];
+}
+
+export interface OverviewRow {
+  id: string;
+  name: string;
+  goal?: string | null;
+  progress?: ProjectModel["progress"];
+  held?: Held[];
+  in_the_way?: ProjectModel["in_the_way"];
+  driver: Driver | null;
+  problem?: string;
+  accepted?: boolean;
+  states: MilestoneState[];
+  waiting_on_you: number;
+  oldest_s: number | null;
+}
+export interface OverviewDecision { id: string; title: string | null; author_role: string | null; age_s: number | null; project: string; project_name: string }
+export interface OverviewModel {
+  now: string;
+  projects: OverviewRow[];
+  decisions: OverviewDecision[];
+  decisions_total: number;
+  budget: { per_hour: number; allowed_per_hour: number; this_hour: number; throttled_until: number | null; seven_day: number | null; run_cap: number | null; cap_used: number } | null;
+  plan_line: string | null;
+  fixed: boolean;
+}
+
+/** The project whose pages this browser looks at (decision 0022): a cookie the hub reads on every request. */
+export function lookAt(id: string | null): void {
+  document.cookie = id ? `onloop_project=${encodeURIComponent(id)}; path=/; SameSite=Strict` : "onloop_project=; path=/; max-age=0; SameSite=Strict";
+  window.dispatchEvent(new Event(LOOK_EVENT)); // everything that names the looked-at project re-renders (lib/looking.ts)
+}
+
+export const LOOK_EVENT = "onloop-look";
+
+export function lookedAt(): string | null {
+  const m = /(?:^|;\s*)onloop_project=([^;]+)/.exec(document.cookie);
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
+export const projectsApi = {
+  overview: () => get<OverviewModel>("/api/overview"),
+  list: () => get<ProjectsModel>("/api/projects"),
+  project: (id?: string) => get<ProjectModel>(`/api/project${id ? `?id=${encodeURIComponent(id)}` : ""}`),
+  folders: (path?: string) => get<FoldersModel>(`/api/folders${path ? `?path=${encodeURIComponent(path)}` : ""}`),
+  change: (id: string, m: string) => get<{ files: { status: string; path: string }[]; diff: string; truncated: boolean }>(`/api/project/change?id=${encodeURIComponent(id)}&m=${encodeURIComponent(m)}`),
+};
+
+// The email channel (decision 0023): its state, never a token.
+export type NotifyAction = "begin" | "send-code" | "verify" | "sign-out";
+export interface NotifyModel {
+  channel: "email";
+  state: "no_client" | "signed_out" | "unverified" | "verified" | "read_only";
+  provider?: string;
+  provider_label?: string;
+  address?: string | null;
+  since?: string | null;
+  code_sent?: boolean;
+  last_words?: string | null;
+}
+export interface SecureStoreModel { ok: boolean | null; backend: string | null; words: string; detail: string | null }
+export const notifyApi = {
+  status: () => get<NotifyModel>("/api/notify"),
+  store: () => get<SecureStoreModel>("/api/secure-store"),
+  post: <T = NotifyModel>(action: NotifyAction, body: Record<string, unknown> = {}) => uiPost(`/ui/notify/${action}`, body) as Promise<T>,
+};
+
+export function projectPost<T = unknown>(action: ProjectAction, body: Record<string, unknown>): Promise<T> {
+  return uiPost(`/ui/projects/${action}`, body) as Promise<T>;
+}

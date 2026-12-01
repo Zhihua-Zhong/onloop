@@ -56,6 +56,9 @@ class Stream:
     rate_limit: dict[str, Any] | None = None
     malformed: str | None = None
     lines: int = 0
+    activity: dict[str, Any] | None = (
+        None  # the run's latest tool call: {tool, target}, for the live step line
+    )
 
     def feed(self, raw: bytes | str) -> str:
         self.lines += 1
@@ -92,6 +95,25 @@ class Stream:
         if kind == "result":
             self.results.append(obj)
             return "result"
+        if kind == "assistant":
+            content = (obj.get("message") or {}).get("content")
+            for b in content if isinstance(content, list) else []:
+                if isinstance(b, dict) and b.get("type") == "tool_use":
+                    args = b.get("input") if isinstance(b.get("input"), dict) else {}
+                    target = next(
+                        (
+                            str(args[k])
+                            for k in ("file_path", "path", "pattern", "notebook_path")
+                            if args.get(k)
+                        ),
+                        None,
+                    )
+                    self.activity = {"tool": str(b.get("name") or "a tool"), "target": target}
+            if self.activity is not None and any(
+                isinstance(b, dict) and b.get("type") == "tool_use"
+                for b in (content if isinstance(content, list) else [])
+            ):
+                return "tool"
         return "other"
 
     @property

@@ -25,6 +25,16 @@ dependencies = ["PyYAML>=6"]
 
 [project.optional-dependencies]
 app = ["cryptography>=42"]
+# 0.8.0 §5.2: the OS secure store for the email sign-in's refresh token. Exact pins; their hashes are in
+# requirements/email-windows.txt
+email = [
+    "keyring==25.7.0",
+    "pywin32-ctypes==0.2.3; sys_platform == 'win32'",
+    "jaraco.classes==3.4.0",
+    "jaraco.functools==4.6.0",
+    "jaraco.context==6.1.2",
+    "more-itertools==11.1.0",
+]
 dev = ["pytest>=8", "ruff==0.17.3", "cryptography>=42"]
 
 [project.scripts]

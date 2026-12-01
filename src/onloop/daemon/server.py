@@ -113,7 +113,9 @@ WRITE_PREFIXES = (
     "/tasks/",
     "/v1/",
     "/sessions/",
-)  # /v1/, /sessions/: 0019
+    "/projects/",
+    "/notify/",
+)  # /v1/, /sessions/: 0019; /projects/: 0022; /notify/: 0023
 UI_WRITE = "/ui/messages"
 UI_ASK = "/ui/ask"  # ⌘K's question (0.7.0): answered from the facts, or {"off": why} and the page searches
 # the page's task writes (decision 0013), each evidence and none authority: -> the /tasks/ action they become
@@ -127,6 +129,8 @@ UI_TASK_WRITES = {
     "/ui/tasks/keep_apart": "keep_apart",
     "/ui/visits": "visit",
 }
+UI_PROJECTS = "/ui/projects/"  # the wizard and the switcher (decision 0022): -> /projects/<action>
+UI_NOTIFY = "/ui/notify/"  # the Notifications page (decision 0023): -> /notify/<action>
 UI_COOKIE = "onloop_ui"
 UI_MAX_BODY = 64 * 1024
 
@@ -153,7 +157,7 @@ class WriteRefused(Exception):
 class Writer(Protocol):
     """What the write routes call; onloopd's main loop provides it, under its one writer lock."""
 
-    def post(self, path: str, body: dict[str, Any]) -> dict[str, Any]: ...
+    def post(self, path: str, body: dict[str, Any], target: Any = None) -> dict[str, Any]: ...
 
 
 def allowed_hosts(port: int) -> tuple[str, str]:
@@ -208,8 +212,11 @@ class DaemonServer(http.server.ThreadingHTTPServer):
         tick_s: float = 10.0,
         descriptions: Any = None,
         asker: Any = None,
+        projects: Any = None,
     ):
         super().__init__(address, _Handler)
+        self.projects = projects  # the projects API (decision 0022), None without one
+        self.notify: Any = None  # the email channel (email_signin.Channel, decision 0023), set by onloopd
         self.asker = asker  # ⌘K's question to the smart layer: q -> {answer, cites, ...}, or raises brief.Off
         self._descriptions = (
             descriptions  # each role's description from onloop.yaml, or a function giving them
@@ -227,6 +234,19 @@ class DaemonServer(http.server.ThreadingHTTPServer):
         self.ui_key = secrets.token_bytes(
             32
         )  # this process's own: a restart makes the page fetch a new token
+        self.disconnects = (
+            0  # clients that went away mid-request (a page closed, a poll or stream ended): counted
+        )
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """A client that went away mid-request (the browser closing a poll or a stream: WinError 10054 and its kin) is
+        counted, not logged: http.server would print a full traceback for each, and a log full of them hides real
+        failures (the guided run's log). Anything else is reported as before."""
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, BrokenPipeError, ConnectionAbortedError)):
+            self.disconnects += 1
+            return
+        super().handle_error(request, client_address)
 
     # -- the page's session (decision 0011) -------------------------------------------------------------------------
 
@@ -278,6 +298,7 @@ def make_server(
     tick_s: float = 10.0,
     descriptions: Any = None,
     asker: Any = None,
+    projects: Any = None,
 ) -> DaemonServer:
     """A server on the loopback address; `port=0` picks a free one. Any other host is refused before binding.
     Without both a writer and a token, every POST is 405."""
@@ -286,7 +307,17 @@ def make_server(
     host = check_host(host)
     try:
         return DaemonServer(
-            (host, port), reader, writer, token, heartbeat, ui_dir, carrier, tick_s, descriptions, asker
+            (host, port),
+            reader,
+            writer,
+            token,
+            heartbeat,
+            ui_dir,
+            carrier,
+            tick_s,
+            descriptions,
+            asker,
+            projects,
         )
     except OSError as e:
         if e.errno in _IN_USE or getattr(e, "winerror", None) in _IN_USE:
@@ -327,6 +358,20 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if not head_only:
             self.wfile.write(data)
 
+    def _oauth_callback(self, query: dict[str, list[str]], head_only: bool) -> None:
+        """The browser's return from the email provider's sign-in (decision 0023): finished by the channel, then back
+        to the Notifications page. The page reads what happened from the channel's status, never from the URL."""
+        if self.server.notify is None:
+            self._send_json(404, {"error": "no email channel here"}, head_only)
+            return
+        ok, _ = self.server.notify.callback({k: v[0] for k, v in query.items() if v})
+        self.send_response(303)
+        self.send_header("Location", f"/#/notifications?signin={'ok' if ok else 'failed'}")
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+
     # -- methods -----------------------------------------------------------------------------------------------------
 
     def do_GET(self) -> None:  # noqa: N802 - the http.server naming
@@ -350,7 +395,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         path = urlsplit(self.path).path
         self._write_route = receipts.route_of(path)  # its answer is counted, whatever it is
-        if path == UI_WRITE or path in UI_TASK_WRITES or path == UI_ASK:
+        if (
+            path == UI_WRITE
+            or path in UI_TASK_WRITES
+            or path == UI_ASK
+            or path.startswith(UI_PROJECTS)
+            or path.startswith(UI_NOTIFY)
+        ):
             self._ui_write(path)
             return
         if self.server.writer is None or not path.startswith(WRITE_PREFIXES):
@@ -400,7 +451,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self._send_json(400, {"error": "the body is not a JSON object"})
             return
         try:
-            out = self.server.writer.post(path, body)
+            # a hook names its ledger (decision 0022): a driven project's hook is written to that project's ledger, by
+            # the one onloopd that answers it; any other write goes to this onloopd's own ledger
+            hook_ledger = body.pop("ledger", None) if path.startswith("/hooks/") else None
+            target = (
+                self.server.projects.target_for_ledger(hook_ledger)
+                if hook_ledger and self.server.projects
+                else None
+            )
+            out = self.server.writer.post(path, body, target=target)
         except WriteRefused as e:
             self._send_json(e.status, {"error": str(e)})
             return
@@ -469,6 +528,22 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001 - no answer: the page searches
                 self._send_json(200, {"off": f"onloop could not answer: {type(e).__name__}"})
             return
+        if path.startswith(UI_PROJECTS) or path.startswith(UI_NOTIFY):
+            to = (
+                "/projects/" + path[len(UI_PROJECTS) :]
+                if path.startswith(UI_PROJECTS)
+                else "/notify/" + path[len(UI_NOTIFY) :]
+            )
+            try:
+                out = self.server.writer.post(to, body if isinstance(body, dict) else {})
+            except WriteRefused as e:
+                self._send_json(e.status, {"error": str(e)})
+                return
+            except Exception as e:  # noqa: BLE001 - a failed write is a 500 with its reason
+                self._send_json(500, {"error": f"{type(e).__name__}: {e}"[:300]})
+                return
+            self._send_json(200, out)
+            return
         if path in UI_TASK_WRITES:
             if not isinstance(body, dict):
                 self._send_json(400, {"error": "a task write is a JSON object"})
@@ -492,7 +567,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             }
             try:
                 out = self.server.writer.post(
-                    f"/tasks/{UI_TASK_WRITES[path]}", {**keep, "channel": "ui", "by": "human"}
+                    f"/tasks/{UI_TASK_WRITES[path]}",
+                    {**keep, "channel": "ui", "by": "human"},
+                    target=self._ui_target(),
                 )
             except WriteRefused as e:
                 self._send_json(e.status, {"error": str(e)})
@@ -507,7 +584,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self._send_json(400, {"error": 'a message is {"role": ..., "text": ...}'})
             return
         try:
-            out = self.server.writer.post(f"/messages/{role}", {"text": body.get("text"), "channel": "ui"})
+            out = self.server.writer.post(
+                f"/messages/{role}", {"text": body.get("text"), "channel": "ui"}, target=self._ui_target()
+            )
         except WriteRefused as e:
             self._send_json(e.status, {"error": str(e)})
             return
@@ -515,6 +594,59 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self._send_json(500, {"error": f"{type(e).__name__}: {e}"[:300]})
             return
         self._send_json(200, out)
+
+    def _project(self) -> str | None:
+        """The project whose pages this browser looks at (decision 0022): the page's `onloop_project` cookie."""
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == "onloop_project" and v:
+                return v
+        return None
+
+    def _reader(self) -> Any:
+        """The ledger the pages read: the looked-at project's, read-only, on a hub; this onloopd's own otherwise."""
+        projects = self.server.projects
+        if projects is not None and not projects.fixed:
+            r = projects.reader_for(self._project())
+            if r is not None:
+                return r
+        return self.server.reader
+
+    def _team(self, reader: Any) -> dict[str, dict[str, Any]] | None:
+        """The looked-at project's team, for Agents (decision 0022): each role's responsibility, and the milestone it
+        waits for when it has done nothing yet. None when there is no project here."""
+        projects = self.server.projects
+        if projects is None:
+            return None
+        try:
+            v = projects.view(reader, self._project())
+        except Exception:  # noqa: BLE001 - a project that does not load lists no team; its page says why
+            return None
+        if not v:
+            return None
+        ms = v.get("milestones") or []
+        state = {m["id"]: m["state"] for m in ms}
+        out: dict[str, dict[str, Any]] = {}
+        for r in v.get("roles") or []:
+            first = next((m for m in ms if m.get("owner") == r["name"] and m["state"] != "closed"), None)
+            if first is None:
+                after = (
+                    "nothing assigned"
+                    if not any(m.get("owner") == r["name"] for m in ms)
+                    else "its milestones are closed"
+                )
+            else:
+                open_deps = [d for d in first.get("depends_on") or [] if state.get(d) != "closed"]
+                after = f"{first['id']}, after {', '.join(open_deps)}" if open_deps else f"{first['id']} next"
+            out[r["name"]] = {"description": r.get("responsibility"), "after": after}
+        return out
+
+    def _ui_target(self) -> Any:
+        """Where the page's writes go: the looked-at project's ledger, on a hub; this onloopd's own otherwise."""
+        projects = self.server.projects
+        if projects is not None and not projects.fixed:
+            return projects.target_for(self._project())
+        return None
 
     def _drain(self) -> None:
         """Read a refused request's body (up to MAX_BODY), so the client sees the answer rather than a reset."""
@@ -536,12 +668,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         query = parse_qs(url.query, keep_blank_values=True)
         flag = query.get("all", ["0"])[0] in ("1", "true")
-        reader = self.server.reader
+        if url.path == "/oauth/callback":
+            self._oauth_callback(query, head_only)
+            return
+        reader = self._reader()
         try:
             if url.path == "/health":
                 body = {
                     "status": "ok",
                     "version": __version__,
+                    "ui": ui.build_state(self.server.ui_dir),  # its stamp, and whether its sources moved on
                     "pid": os.getpid(),
                     "started_at": self.server.started_at,
                     "ledger": reader.health(),
@@ -590,6 +726,52 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     return
             elif url.path == "/api/heartbeat":
                 body = self._liveness()
+            elif url.path == "/api/overview":
+                body = (
+                    self.server.projects.overview()
+                    if self.server.projects
+                    else {"projects": [], "decisions": [], "fixed": True}
+                )
+            elif url.path == "/api/projects":
+                body = (
+                    self.server.projects.listing(self._project())
+                    if self.server.projects
+                    else {"projects": [], "fixed": True}
+                )
+            elif url.path == "/api/project":
+                pid = (query.get("id") or [None])[0]
+                body = self.server.projects.view(reader, pid) if self.server.projects else None
+                if body is None:
+                    self._send_json(
+                        404, {"error": "no such project: this ledger is not a registered project"}, head_only
+                    )
+                    return
+            elif url.path == "/api/folders":
+                # the New-project wizard's folder browser: folders only, never a file's name
+                if self.server.projects is None or self.server.projects.fixed:
+                    self._send_json(404, {"error": "no folder browser here"}, head_only)
+                    return
+                try:
+                    body = self.server.projects.folders((query.get("path") or [None])[0])
+                except WriteRefused as e:
+                    self._send_json(e.status, {"error": str(e)}, head_only)
+                    return
+            elif url.path == "/api/project/change":
+                # one closed milestone's diff, from its send to its close (snapshot.py): "Show the change"
+                pid = (query.get("id") or [None])[0]
+                mid = (query.get("m") or [None])[0]
+                body = self.server.projects.change(pid, mid) if self.server.projects and mid else None
+                if body is None:
+                    self._send_json(404, {"error": "no change recorded for that milestone"}, head_only)
+                    return
+            elif url.path == "/api/secure-store":
+                body = _secure_store(self.server.writer is not None)
+            elif url.path == "/api/notify":
+                body = (
+                    self.server.notify.status()
+                    if self.server.notify is not None
+                    else {"channel": "email", "state": "read_only"}
+                )
             elif url.path == "/api/now":
                 body = views.now(reader, ev.now_ts(), self._heartbeat())
             elif url.path == "/api/home":
@@ -613,7 +795,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                         self._send_json(404, {"error": f"no role {role!r} in the last two weeks"}, head_only)
                         return
                 else:
-                    body = agents.cards(reader, now, end, self.server.descriptions)
+                    body = agents.cards(reader, now, end, self.server.descriptions, self._team(reader))
             elif url.path == "/api/timeline":
                 from .. import home, timeline_page
 
@@ -810,7 +992,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def _written_elsewhere(self) -> bool:
         """An onloopd's heartbeat beside the served ledger, fresher than the staleness limit: something writes it."""
         try:
-            path = pathlib.Path(self.server.reader.health()["path"]).parent / "onloopd.heartbeat.json"
+            path = pathlib.Path(self._reader().health()["path"]).parent / "onloopd.heartbeat.json"
             beat = json.loads(path.read_text(encoding="utf-8"))
             age = ev.parse_ts(ev.now_ts()).timestamp() - ev.parse_ts(beat["at"]).timestamp()
         except Exception:  # noqa: BLE001 - no heartbeat beside it, or one onloop cannot read: nothing is writing
@@ -819,7 +1001,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def _data_up_to(self) -> str | None:
         try:
-            row = self.server.reader.select("SELECT max(ts_system) AS t FROM events")
+            row = self._reader().select("SELECT max(ts_system) AS t FROM events")
         except Exception:  # noqa: BLE001 - a reader without SQL (a test's) has no end to give
             return None
         return row[0]["t"] if row and row[0]["t"] else None
@@ -846,7 +1028,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(b": onloopd stream\n\n")
             self.wfile.flush()
             while not self.server.stopping.is_set():
-                for e in self.server.reader.events_after(after, EVENTS_PAGE):
+                for e in self._reader().events_after(after, EVENTS_PAGE):
                     after = int(e["seq"])
                     data = json.dumps(e, ensure_ascii=False, sort_keys=True)
                     named = "" if plain else f"event: {e['kind']}\n"
@@ -866,3 +1048,34 @@ def _int(text: str) -> int:
         return max(0, int(text))
     except (TypeError, ValueError):
         return 0
+
+
+# -- GET /api/secure-store (0.8.0 §5.2): can this process keep a sign-in in the OS secure store? ---------------------
+
+SECURE_STORE_TTL_S = 600.0
+_store_seen: list[
+    Any
+] = []  # [(monotonic time, body)]: the last self-check, so a page load does not write each time
+_store_lock = threading.Lock()
+
+
+def _secure_store(live: bool) -> dict[str, Any]:
+    """The self-check, run in this process (onloopd's own, so it tells the truth about how onloopd runs), at most every
+    10 minutes. A read-only copy (the demo, a frozen ledger) does not check: it never connects email."""
+    if not live:
+        return {
+            "ok": None,
+            "backend": None,
+            "words": "Not checked: this is a read-only copy.",
+            "detail": None,
+        }
+    with _store_lock:
+        if _store_seen and time.monotonic() - _store_seen[0][0] < SECURE_STORE_TTL_S:
+            return dict(_store_seen[0][1])
+        import dataclasses
+
+        from .. import secure_store
+
+        body = {**dataclasses.asdict(secure_store.check()), "checked_at": ev.now_ts()}
+        _store_seen[:] = [(time.monotonic(), body)]
+        return dict(body)

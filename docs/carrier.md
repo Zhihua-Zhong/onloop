@@ -51,7 +51,19 @@ read:
 - `isUsingOverage: true` pauses the carrier at once.
 
 Budgets: per role (runs per hour and day, wall time per day, max turns and wall time per run) and across the carrier
-(wall time per day). `onloop carrier status` shows the last day's runs.
+(wall time per day). `budget: drive` raises each role's default to 30 runs an hour and 300 a day. `run_cap` is the
+cost cap for a long unattended run: once that many runs have started since `onloop carrier start`, no new one starts,
+and the carrier reports the runs by role and status. `onloop carrier status` shows the last day's runs.
+
+## A wait is never silent
+
+When a role's due work is held back (its budget, a usage warning, the run cap, its session open elsewhere, Claude not
+signed in), the carrier logs `role.waiting` with the reason and, when known, until when. Home and the role's card say
+it in plain words: "builder waits: your Claude plan is near its limit, 2 runs an hour until 02:30". onloopd's watchdog reads that reason before it judges
+anything: a stated wait is not a stall. It restarts a carrier thread that ended (after 30, 60, then 120 s, at most 3
+times in 10 minutes), escalates to you after that or when the carrier is alive but silent for 5 minutes, and flags a
+delivery due with no run and no reason. Only one onloopd runs per ledger: a second one refuses from its first moment.
+See [decision 0021](decisions/0021-a-wait-is-never-silent.md).
 
 ## Recovery
 

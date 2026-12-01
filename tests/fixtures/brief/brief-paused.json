@@ -1,0 +1,20 @@
+{
+ "prompt_version": "0.8.0-1",
+ "model": "sonnet",
+ "output": {
+  "sentences": [
+   {
+    "text": "Work across the whole project is paused because the run cap of 12 across your projects is reached; raise it to go on.",
+    "about": null
+   },
+   {
+    "text": "Seven decisions wait on you, and the first is to approve the schema change so the import can run on real data.",
+    "about": "t-demo0001"
+   },
+   {
+    "text": "You delivered 7 this week against 5 the week before, and one ask from lead has waited 9 days when its asks are usually answered in hours.",
+    "about": "t-demo0007"
+   }
+  ]
+ }
+}

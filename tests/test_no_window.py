@@ -184,7 +184,7 @@ def test_daemon_start_runs_onloopd_with_no_console_and_returns_its_pid(tmp_path,
         "-m",
         "onloop",
         "daemon",
-        "run",
+        "keep",  # onloopd under its keeper, which starts it again after a crash
         "--ledger",
         str(tmp_path / "ledger.db"),
         "--port",
@@ -340,3 +340,20 @@ def test_no_source_reads_a_windows_only_constant_from_subprocess():
             ):
                 bad.append(f"{f.relative_to(SRC)}:{node.lineno} subprocess.{node.attr}")
     assert bad == []
+
+
+def test_a_hubs_daemon_start_passes_no_ledger(tmp_path, monkeypatch):
+    """Decision 0022: given --ledger, onloopd runs that ledger alone; a hub's background start must not pass one."""
+    from onloop.daemon import main as daemon
+
+    seen = {}
+
+    def fake_popen(argv, **kw):
+        seen.update(kw, argv=argv)
+        (tmp_path / daemon.PID_FILE).write_text(str(os.getpid()), encoding="utf-8")
+        return _Child()
+
+    monkeypatch.setattr(procs, "on_windows", lambda: True)
+    monkeypatch.setattr(procs.subprocess, "Popen", fake_popen)
+    code, _ = daemon.start_detached(tmp_path / "ledger.db", ["--port", "8793"], python="py", hub=True)
+    assert code == 0 and seen["argv"] == ["py", "-m", "onloop", "daemon", "keep", "--port", "8793"]

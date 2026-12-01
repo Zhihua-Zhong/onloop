@@ -85,7 +85,7 @@ def post(
     obj: dict[str, Any] | None = None
     try:
         raw = stdin.read()
-        obj = {"role": role, "payload": _payload(raw)}
+        obj = {"role": role, "payload": _payload(raw), "ledger": str(state / "ledger.db")}
         body = json.dumps(obj).encode("utf-8")
         beat = json.loads((state / "onloopd.heartbeat.json").read_text(encoding="utf-8"))
         secret = token_mod.read(state)

@@ -89,7 +89,19 @@ def _open_asks(ledger: Any, now: str) -> dict[str, int]:
     return out
 
 
-def _state(ledger: Any, role: str, end: str, working: set[str], asks: int, paused: bool) -> dict[str, Any]:
+def _state(
+    ledger: Any,
+    role: str,
+    end: str,
+    working: set[str],
+    asks: int,
+    paused: bool,
+    held: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """One word, and true (the guided run: "working" on a role that waited on the run cap, and on one whose last
+    hand-off was 6 minutes old). A role onloop's carrier runs is working only while a run of its own is open; else it
+    waits (its stated reason, or on you) or is idle. A role onloop only observes (its own sessions, by hooks) is read
+    from its recent activity, as before."""
     if paused:
         return {"state": "paused", "words": "paused by you", "command": f"onloop role resume {role}"}
     run = _latest(
@@ -126,8 +138,11 @@ def _state(ledger: Any, role: str, end: str, working: set[str], asks: int, pause
             "words": f"stopped: its run started {derive.plain_age(_secs(run['started_at'], end))} ago and has done nothing since",
             "since": run["started_at"],
         }
-    if run or role in working or (last is not None and _secs(last, end) <= RECENT_S):  # a run open and alive
+    carried = bool(_latest(ledger, "SELECT 1 AS x FROM runs WHERE role = ? LIMIT 1", (role,)))
+    if run or (not carried and (role in working or (last is not None and _secs(last, end) <= RECENT_S))):
         return {"state": "working", "words": "working"}
+    if held:
+        return {"state": "waiting", "words": "waiting"}  # the held line beside it says why
     if asks:
         return {"state": "waiting", "words": "waits on you"}
     return {"state": "idle", "words": "idle"}
@@ -164,8 +179,14 @@ def _model(ledger: Any, role: str, start: str, end: str) -> str | None:
 
 
 def cards(
-    ledger: Any, now: str, end: str | None = None, descriptions: dict[str, str] | None = None
+    ledger: Any,
+    now: str,
+    end: str | None = None,
+    descriptions: dict[str, str] | None = None,
+    team: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    """`team`: the looked-at project's roles (decision 0022), each {description, after}: a role of the team with no
+    activity yet is listed too, as not started, with what it waits for ("after m3")."""
     end = end or now
     start, before = ev.shift_ts(end, -WEEK_S), ev.shift_ts(end, -2 * WEEK_S)
     turns = derive.turns_per_role(ledger, start, end)
@@ -184,14 +205,26 @@ def cards(
         derive.turns_per_role(ledger, ev.shift_ts(end, -(7 - i) * DAY_S), ev.shift_ts(end, -(6 - i) * DAY_S))
         for i in range(7)
     ]
+    held = {w["role"]: w for w in derive.waits(ledger, end)}
     out = []
-    for role in _roles(ledger, ev.shift_ts(end, -2 * WEEK_S), end):
+    team = team or {}
+    active = _roles(ledger, ev.shift_ts(end, -2 * WEEK_S), end)
+    for role in sorted(set(active) | set(team)):
+        if role not in active:  # in the team, nothing yet: its first milestone is still ahead
+            state = {
+                "state": "not_started",
+                "words": f"not started yet ({team[role].get('after') or 'nothing assigned'})",
+            }
+        else:
+            state = _state(ledger, role, end, working, asks.get(role, 0), role in paused, held.get(role))
         out.append(
             {
                 "role": role,
-                "description": (descriptions or {}).get(role),  # onloop.yaml's, as written; never generated
-                **_state(ledger, role, end, working, asks.get(role, 0), role in paused),
+                # onloop.yaml's, as written; never generated
+                "description": (descriptions or {}).get(role) or team.get(role, {}).get("description"),
+                **state,
                 "on_now": _on_now(ledger, role, end, steps),
+                "held": held.get(role),  # why its due work is held back, when it is (decision 0021)
                 "model": _model(ledger, role, ev.shift_ts(end, -2 * WEEK_S), end),
                 "turns": turns.get(role, 0),
                 "turns_before": turns_before.get(role, 0),
@@ -202,7 +235,7 @@ def cards(
                 "turns_by_day": [d.get(role, 0) for d in by_day],  # the card's picture of its week
             }
         )
-    order = {"stopped": 0, "waiting": 1, "working": 2, "paused": 3, "idle": 4}
+    order = {"stopped": 0, "waiting": 1, "working": 2, "paused": 3, "idle": 4, "not_started": 5}
     out.sort(key=lambda c: (order[c["state"]], -c["turns"], c["role"]))
     return {
         "now": now,

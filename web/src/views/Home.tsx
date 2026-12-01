@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useInStep } from "@/lib/inStep";
 import { ArrowDown, ArrowUp, ArrowUpRight, Check, ChevronDown, ChevronRight, ExternalLink, Sparkles } from "lucide-react";
-import { homeApi, type HomeDecision, type HomeModel } from "@/lib/api";
+import { homeApi, projectsApi, type HomeDecision, type HomeModel } from "@/lib/api";
 import { duration } from "@/lib/format";
 import { href } from "@/lib/route";
 import { isUrl } from "@/lib/url";
@@ -13,6 +13,10 @@ import { decisionText, useTexts, type TextsModel } from "@/lib/texts";
 import { OptionButtons, Suggested, WrittenMark } from "@/components/Written";
 import { cn } from "@/lib/utils";
 import { Problem } from "@/components/kit";
+import { HeldBack } from "@/components/Held";
+import { Checklist, ProjectCard } from "@/components/Project";
+import { Overview, useOverview } from "@/components/Overview";
+import { useLookedAtId } from "@/lib/looking";
 import { LanesLegend, LanesPicture, RangeTabs } from "@/components/Lanes";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -118,8 +122,14 @@ function Numbers({ m, onWaited }: { m: HomeModel; onWaited: () => void }) {
         testid="kpi-delivered"
         label="Delivered"
         value={d.recorded ? String(d.value) : "—"}
-        delta={d.recorded ? vsLastWeek(m.young, <Delta v={d.delta} good="up" />) : <span>none recorded</span>}
-        sub={d.recorded ? `${d.value} ${d.value === 1 ? "change" : "changes"} merged · 7 days` : "connect the code host's ingest to count merges"}
+        delta={d.recorded ? vsLastWeek(m.young, <Delta v={d.delta} good="up" />) : <span>nothing yet</span>}
+        sub={
+          !d.recorded
+            ? "closed milestones and merged changes are counted here"
+            : d.unit === "milestone"
+              ? `${d.value} ${d.value === 1 ? "milestone" : "milestones"} closed on evidence · 7 days`
+              : `${d.value} ${d.value === 1 ? "change" : "changes"} merged · 7 days`
+        }
         spark={d.by_day.reduce<number[]>((acc, n) => [...acc, (acc.at(-1) ?? 0) + n], [])}
         color="hsl(var(--done))"
         to={href("timeline")}
@@ -139,7 +149,7 @@ function Numbers({ m, onWaited }: { m: HomeModel; onWaited: () => void }) {
         testid="kpi-cost"
         label="Per delivery"
         value={c.value != null ? fmtK(c.value) : "—"}
-        delta={c.value != null ? vsLastWeek(m.young, <Delta v={c.delta_pct} good="down" unit="%" />) : <span>no delivery to divide by</span>}
+        delta={c.value != null ? vsLastWeek(m.young, <Delta v={c.delta_pct} good="down" unit="%" />) : <span>after the first delivery</span>}
         sub={`${fmtK(c.tokens)} tokens this week`}
         spark={c.by_day}
         color="hsl(var(--work))"
@@ -481,6 +491,81 @@ function HomeLoading() {
   );
 }
 
+// The project this onloopd drives (decision 0022): how far from the goal and what is in the way, above the week. Only
+// when this ledger is a project's; the dogfood's and the demo's Home are as they were.
+// A first start on a hub (decision 0022): no project yet. The first thing to do, said first, with the one button.
+/** The projects' part of Home in one step: the overview and the looked-at project appear together, never one and then
+ * the other pushing it down (the lead's hub: the project card first, the overview seconds later). Their space is held
+ * by a skeleton until all three answers are in (Linear's and Vercel's fixed-height skeletons). */
+function ProjectsBlock() {
+  const list = useQuery({ queryKey: ["projects"], queryFn: projectsApi.list, refetchInterval: 60_000 });
+  const ov = useOverview();
+  const chosen = useLookedAtId();
+  const l = list.data;
+  const id = chosen ?? l?.here ?? l?.looked_at ?? undefined;
+  const has = !!l && (!!l.here || (!l.fixed && (!!l.looked_at || !!chosen)));
+  const project = useQuery({ queryKey: ["project", id ?? "looked-at"], queryFn: () => projectsApi.project(id), enabled: has, refetchInterval: 15_000 });
+  const waiting = list.isLoading || ov.isLoading || (has && project.isLoading);
+  if (waiting) return <Skeleton className="h-44" data-testid="home-projects-loading" />;
+  return (
+    <>
+      <FirstProject />
+      <Overview />
+      <ProjectOnHome />
+    </>
+  );
+}
+
+function FirstProject() {
+  const list = useQuery({ queryKey: ["projects"], queryFn: projectsApi.list, refetchInterval: 60_000 });
+  const l = list.data;
+  if (!l || l.fixed || l.projects.length > 0) return null;
+  return (
+    <Card data-testid="first-project">
+      <CardContent className="flex flex-col gap-3 pt-5 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="font-medium">Start your first project</p>
+          <p className="mt-0.5 text-sm text-muted">
+            Pick a folder or start from the demo template, choose a team, and write the goal in one sentence. onloop proposes the milestones and drives them, checking each one itself.
+          </p>
+        </div>
+        <Button asChild>
+          <a href={href("new")} data-testid="first-project-go">
+            New project
+          </a>
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
+function ProjectOnHome() {
+  const list = useQuery({ queryKey: ["projects"], queryFn: projectsApi.list, refetchInterval: 60_000 });
+  const l = list.data;
+  // the project these pages look at: this onloopd's own project, or on a hub the one chosen (else the first driven)
+  const chosen = useLookedAtId();
+  const id = chosen ?? l?.here ?? l?.looked_at ?? undefined;
+  // the project these pages are about, driven or not yet: Home answers "how far from the goal" with one project too
+  const has = !!l && (!!l.here || (!l.fixed && (!!l.looked_at || !!chosen)));
+  const q = useQuery({ queryKey: ["project", id ?? "looked-at"], queryFn: () => projectsApi.project(id), enabled: has, refetchInterval: 15_000 });
+  const ov = useOverview().data;
+  if (!has || !q.data) return null;
+  // On a hub with driven projects the overview above already shows this project's progress: one project, one place.
+  // What follows is this project's own week, under its name, so the brief and the numbers say whose they are.
+  const overview = !!ov && !ov.fixed && ov.projects.length > 0;
+  return (
+    <div className="space-y-5" data-testid="home-project">
+      {!overview && <ProjectCard p={q.data} />}
+      {q.data.checklist && <Checklist id={q.data.id} steps={q.data.checklist} />}
+      {overview && (
+        <h2 id="week" className="scroll-mt-4 pt-2 text-base font-semibold tracking-tight" data-testid="home-week-of">
+          {q.data.name}, this week
+        </h2>
+      )}
+    </div>
+  );
+}
+
 export function HomeView() {
   const q = useQuery({ queryKey: ["home"], queryFn: homeApi.home, refetchInterval: 60_000 });
   const texts = useTexts();
@@ -506,7 +591,9 @@ export function HomeView() {
               </p>
             </div>
           </div>
+          <ProjectsBlock />
           <Brief m={m} t={texts} onDecide={decide} />
+          <HeldBack held={m.held ?? []} capAction={false} /* the overview above holds Raise the cap */ />
           <Numbers m={m} onWaited={() => document.getElementById("decisions")?.scrollIntoView({ block: "start", behavior: "smooth" })} />
           <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
             <Decisions m={m} t={texts} open={open} setOpen={setOpen} />

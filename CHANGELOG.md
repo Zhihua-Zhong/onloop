@@ -4,6 +4,63 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Projects, driven to a goal ([decision 0022](docs/decisions/0022-project-goal-roadmap-and-the-driven-project.md)):
+  - the New-project wizard: create from the demo template or import a folder (onloop says what it found first), pick
+    the team (one Claude Code session per role, never a shell), write the goal, edit and accept a proposed roadmap;
+  - a roadmap of milestones whose checks onloop runs itself, and a reconcile loop that sends each ready milestone to
+    its owner, closes it only on evidence, reopens it after a later change, and asks you after 3 sends;
+  - a project's Home: how far from the goal, what is in the way, and a first-project checklist that completes from
+    real events;
+  - several projects driven at once (up to 3): one hub onloopd on its one port, a supervisor, and a windowless driver
+    process per project that a crash in another never stops; "Start driving" and "Stop driving" each ask first;
+    looking at a project is read-only. An onloopd started with `--ledger` drives only its own ledger, as before;
+    with no project looked at, the switcher names the workspace the pages show (its folder's name, observed or
+    driven), never "No project here";
+  - one budget every driven project shares (`budget.db`, `onloop budget`): runs an hour and a day, a run cap, equal
+    shares; a usage warning halves every project's rate, and the overview shows the plan's own seven-day figure.
+  - [the guided run](docs/guided-run.md): a one-page start for a first run on the demo project. Its dry run fixed:
+    Start driving now starts the project's carrier; a first start becomes the hub; a milestone whose delivery was
+    cancelled goes out again; a milestone under review is not sent to its owner again; a closed milestone reopens on
+    a failing check, not on an approval later work made older; the proposed roadmap ends each milestone with the
+    reviewer's review when the team has one.
+
+- Notifications, by email ([decision 0023](docs/decisions/0023-email-sent-as-the-person.md)): a Notifications page
+  (under the bell) where the person signs in with their own Google account, as a desktop app does (PKCE, the redirect
+  on onloopd's own port, scope `gmail.send` only), and verifies the address with a six-digit code. The sign-in is kept
+  in the OS secure store, never in a file, the ledger or a log; nothing is sent to an unverified address. It waits on
+  the person's Google client ID (`email:` in onloopd.yaml); the tests use a fake provider.
+
+- `onloop daemon start` runs onloopd under a keeper that starts it again after a crash (after 30 s, 60 s, 120 s; at
+  most 3 times in 10 minutes, then it stops and says so), and `onloop daemon stop` stops both. A failed heartbeat
+  write, or a failed tick, is logged and counted and never ends onloopd; an atomic write retries the replace while
+  another process holds the file open (Windows). Found by the guided run: one PermissionError ended the hub.
+  A client that goes away mid-request (a closed tab, an ended poll) is counted, never logged as a traceback.
+
+- A wait is never silent ([decision 0021](docs/decisions/0021-a-wait-is-never-silent.md)): the carrier logs why a
+  role's due work is held back (`role.waiting`), and Home and each agent's card say it in plain words, with what
+  you can do and when it lifts. A wait across the whole project (the run cap, the plan near its limit) leads the
+  brief, the written one too (`project_wait`, prompt 0.8.0-1: a written brief that does not open with it is not
+  taken), and never makes a role's quiet "unusual".
+- `carrier.budget: drive` (30 runs an hour and 300 a day per role by default) and `carrier.run_cap`, a cost cap that
+  stops new runs cleanly and reports them (`carrier.cap_reached`).
+- onloopd's watchdog over its carrier: a grace period, a backoff, at most 3 restarts in 10 minutes, then an alert; and
+  an alert for a delivery due with no run and no stated reason.
+
+- The secure store for email sign-ins (0.8.0 §5.2, not yet connected to a sign-in): the optional extra
+  `onloop[email]` (keyring, pinned with hashes in `requirements/email-windows.txt`), and `GET /api/secure-store`, a
+  self-check run in onloopd's own process that says in plain words whether this run mode can keep a sign-in. Never plain
+  text: with no secure store, nothing is stored. A token over the Windows Credential Manager's 2,560-byte cap goes to
+  a file encrypted to your Windows logon (DPAPI).
+
+### Fixed
+
+- A second onloopd on the same ledger is refused from its first moment (`onloopd.lock`), not only once the first is
+  listening. Before, one started during the first one's startup could release the first one's live run as orphaned.
+
 ## [0.7.1] - 2026-11-28
 
 0.7.0 was tagged but never published: CI on its tag failed a browser test that timed the browser's frame rate, not

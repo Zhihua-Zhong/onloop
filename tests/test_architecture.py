@@ -21,6 +21,13 @@ LAYERS = {
         "localday",
         "plaintext",
         "telemetry",
+        "templates",  # data: the starter projects (templates/projects/), which import nothing of onloop
+        "dpapi",
+        "secure_store",
+        "roadmap",
+        "budget",
+        "yamledit",
+        "registry",
     },
     1: {
         "ledger",
@@ -35,6 +42,10 @@ LAYERS = {
         "liveness",
         "overlay",
         "disposition",
+        "evidence",
+        "snapshot",  # what a milestone produced: git trees, never the branch or the index
+        "project",
+        "email_signin",  # the email channel: OAuth with PKCE, the code, the gate (decision 0023)
     },
     2: {
         "intake",
@@ -53,13 +64,18 @@ LAYERS = {
         "home",
         "decisions",
         "agents",
+        "wizard",
         "timeline_page",
+        "project_view",
     },
     3: {
         "supervisor",
         "daemon",
         "carrier",
         "brief",
+        "roadmap_gen",
+        "team",
+        "drive",
     },  # brief: the smart layer spawns claude as the carrier does
     4: {"cli", "__main__"},
 }

@@ -33,6 +33,8 @@
     heartbeat_schedule: onloop-heartbeat   optional: the schedule above that is onloop's own heartbeat, pinged from
                                outside it (its dead-man switch, decision 0008); the Now view's health shows its state.
                                Without it, the Now view says "dead-man not configured"
+    email:                     optional: the email channel (decision 0023): provider (gmail), client_id and
+                               client_secret of the person's own Google desktop client; `endpoints` takes loopback URLs only
 
 The file is parsed with a safe YAML parser and checked whole: every problem is reported as one sentence and onloopd
 does not start (fail closed, story 8). A key the file does not know is a problem, not ignored, so a typo cannot
@@ -68,6 +70,7 @@ _TOP = (
     "overview",
     "smart",
     "smart_denylist",
+    "email",
 )
 _SCHEDULE = ("id", "name", "period", "grace", "owner")
 _GITHUB = ("repo", "base", "every", "workdir", "policy")
@@ -127,6 +130,9 @@ class OnloopdConfig:
     ] = ()  # files of patterns no prompt may match (brief.py); a hit means no call
     overview_stuck: tuple[tuple[str, int], ...] = field(default_factory=tuple)  # (step, seconds) the map's
     # stuck thresholds, as written; the rest keep their defaults
+    email: dict[str, Any] | None = (
+        None  # the email channel's provider and client (email_signin.py), as written
+    )
 
 
 def _monitors(raw: Any, problems: list[str]) -> list[tuple[str, str]]:
@@ -407,6 +413,9 @@ def parse(data: Any, path: pathlib.Path | str = CONFIG_FILE) -> OnloopdConfig:
     if not isinstance(deny, list) or not all(isinstance(x, str) and x.strip() for x in deny):
         problems.append("smart_denylist is a path, or a list of paths, to files of patterns")
         deny = []
+    from .. import email_signin
+
+    problems += email_signin.problems(data.get("email"))
     if problems:
         raise ConfigError(path, problems)
     return OnloopdConfig(
@@ -423,6 +432,7 @@ def parse(data: Any, path: pathlib.Path | str = CONFIG_FILE) -> OnloopdConfig:
         goals=tuple(goals),
         jobs=tuple(jobs),
         overview_stuck=tuple(overview_stuck),
+        email=data.get("email"),
     )
 
 

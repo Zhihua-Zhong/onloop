@@ -26,6 +26,7 @@ import json
 import pathlib
 import sys
 from collections.abc import Callable
+from typing import Any
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
@@ -1232,6 +1233,368 @@ def texts(path: pathlib.Path, now: str | None = None) -> dict[str, str]:
             )
             out[kind] = "logged"
     return out
+
+
+PROJECT_YAML = """# onloop.yaml: this project as onloop drives it (decision 0022); onloop's wizard and your own edits alike.
+name: demo to-do
+goal: add tasks with due dates, list the overdue ones, and export the list to JSON, with tests
+roles:
+  builder: {responsibility: builds what each milestone asks, with tests, template: builder}
+  reviewer: {responsibility: reviews each change against its milestone, template: reviewer}
+checks:
+  - {name: tests, run: python -m unittest}
+roadmap:
+  - id: m1
+    title: tasks carry a due date
+    exit: [{kind: tests, value: python -m unittest test_due}, {kind: review, value: reviewer}]
+    depends_on: []
+    owner: builder
+    estimate: {o: 0.5, m: 1, p: 2}
+  - id: m2
+    title: the overdue tasks are listed
+    exit: [{kind: tests, value: python -m unittest test_overdue}, {kind: review, value: reviewer}]
+    depends_on: [m1]
+    owner: builder
+    estimate: {o: 0.5, m: 1.5, p: 3}
+  - id: m3
+    title: the list exports to JSON
+    exit: [{kind: tests, value: python -m unittest test_export}, {kind: review, value: reviewer}]
+    depends_on: [m2]
+    owner: builder
+    estimate: {o: 1, m: 1.5, p: 3}
+"""
+
+
+def _demo_change(folder: pathlib.Path) -> tuple[str | None, str | None]:
+    """The demo project's folder as a git repository with m1's change in it: a snapshot before and one after."""
+    import shutil
+
+    from onloop import procs, snapshot
+
+    git = shutil.which("git")
+    if not git:
+        return None, None
+    ident = [
+        "-c",
+        "user.name=demo",
+        "-c",
+        "user.email=demo@example.invalid",  # scan:allow - a reserved test domain
+    ]
+    todo = (
+        '"""A tiny to-do list."""\n\n_tasks = []\n\n\ndef add(title):\n    _tasks.append({"title": title})\n'
+    )
+    (folder / "todo.py").write_text(todo, encoding="utf-8", newline="\n")
+    (folder / ".gitignore").write_text(".onloop/\n", encoding="utf-8", newline="\n")
+    for args in (["init", "-q"], ["add", "-A"], [*ident, "commit", "-q", "-m", "the demo to-do module"]):
+        procs.run([git, *args], cwd=folder, capture_output=True)
+    t0 = snapshot.tree(folder)
+    after = todo.replace("def add(title):", "def add(title, due=None):").replace(
+        '{"title": title}', '{"title": title, "due": due}'
+    )
+    (folder / "todo.py").write_text(after, encoding="utf-8", newline="\n")
+    (folder / "test_due.py").write_text(
+        "import unittest\n\nimport todo\n\n\nclass Due(unittest.TestCase):\n    def test_due(self):\n"
+        "        todo.add('x', due='2026-01-01')\n        self.assertEqual(todo._tasks[-1]['due'], '2026-01-01')\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return t0, snapshot.tree(folder)
+
+
+def project(path: pathlib.Path, folder: pathlib.Path, now: str | None = None) -> None:
+    """The demo ledger as a driven project's (0.8.0, decision 0022), for the frames and the browser tests: its
+    onloop.yaml, the wizard's events (created, the team's sessions, the roadmap accepted) and the loop's (m1 closed on
+    evidence; m2 sent and its tests not passing yet). Generic content only; nothing runs."""
+    now = ev.norm_ts(now) if now else ev.now_ts()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "onloop.yaml").write_text(PROJECT_YAML, encoding="utf-8", newline="\n")
+    t0, t1 = _demo_change(folder)  # m1's change, as snapshots: "Show the change" on the project page
+    # the builder's latest tool call on m2, as the carrier writes it: the project page's live step line
+    (folder / ".onloop").mkdir(parents=True, exist_ok=True)
+    (folder / ".onloop" / "activity.json").write_text(
+        json.dumps(
+            {
+                "role": "builder",
+                "run": "run-demo-m2",
+                "at": ev.shift_ts(now, -120),
+                "tool": "Edit",
+                "target": str(folder / "test_overdue.py"),
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def at(minutes: int) -> str:
+        return ev.shift_ts(now, -minutes * 60)
+
+    def cond(criterion: str, status: str, reason: str, message: str, ago: int = 5) -> dict[str, Any]:
+        return {
+            "type": "TestsPassing" if criterion.startswith("tests") else "ReviewApproved",
+            "criterion": criterion,
+            "status": status,
+            "reason": reason,
+            "message": message,
+            "observed_generation": "g2",
+            "last_observed": at(ago),  # m1's closing observation: at its close
+        }
+
+    rows = [
+        (
+            "project.created",
+            "ui",
+            "project",
+            {"name": "demo to-do", "how": "template", "template": "demo-todo"},
+            300,
+        ),
+        (
+            "role.session_created",
+            "carrier",
+            "role:builder",
+            {
+                "role": "builder",
+                "template": "builder",
+                "session_id": "00000000-0000-4000-8000-00000000d001",
+                "s": 4.1,
+            },
+            295,
+        ),
+        (
+            "role.session_created",
+            "carrier",
+            "role:reviewer",
+            {
+                "role": "reviewer",
+                "template": "reviewer",
+                "session_id": "00000000-0000-4000-8000-00000000d002",
+                "s": 3.8,
+            },
+            294,
+        ),
+        ("roadmap.accepted", "ui", "project", {"milestones": ["m1", "m2", "m3"]}, 290),
+        (
+            "milestone.sent",
+            "carrier",
+            "milestone:m1",
+            {
+                "milestone": "m1",
+                "owner": "builder",
+                "generation": "g0",
+                "delivery": "dlv-demo-m1",
+                "tree": t0,
+            },
+            289,
+        ),
+        (
+            "milestone.observed",
+            "carrier",
+            "milestone:m1",
+            {
+                "milestone": "m1",
+                "generation": "g1",
+                "closed": True,
+                "summary": [],
+                "conditions": [
+                    cond(
+                        "tests: python -m unittest test_due",
+                        "True",
+                        "CommandSucceeded",
+                        "exit 0 in 0.4 s: Ran 1 test in 0.001s | OK",
+                        120,
+                    ),
+                    cond("review: reviewer", "True", "Approved", "reviewer approved", 120),
+                ],
+            },
+            120,
+        ),
+        (
+            "milestone.closed",
+            "carrier",
+            "milestone:m1",
+            {"milestone": "m1", "generation": "g1", "tree": t1},
+            120,
+        ),
+        (
+            "milestone.sent",
+            "carrier",
+            "milestone:m2",
+            {"milestone": "m2", "owner": "builder", "generation": "g1", "delivery": "dlv-demo-m2"},
+            119,
+        ),
+        (
+            "milestone.observed",
+            "carrier",
+            "milestone:m2",
+            {
+                "milestone": "m2",
+                "generation": "g2",
+                "closed": False,
+                "summary": [],
+                "conditions": [
+                    cond(
+                        "tests: python -m unittest test_overdue",
+                        "False",
+                        "CommandFailed",
+                        "exit 1 in 0.5 s: FAILED (failures=1)",
+                    ),
+                    cond(
+                        "review: reviewer",
+                        "False",
+                        "NoApproval",
+                        "no `outcome: done ref=m2` from reviewer yet",
+                    ),
+                ],
+            },
+            5,
+        ),
+    ]
+    with Ledger(path) as led:
+        for n, (kind, source, subject, payload, minutes) in enumerate(rows):
+            if kind == "milestone.observed" and payload["milestone"] == "m1":
+                # the hand-off comes before the close, as in a real run: the builder hands m1 to the reviewer
+                hr.handle(
+                    led,
+                    "stop",
+                    {
+                        "role": "builder",
+                        "payload": {
+                            "session_id": "s-builder-project",
+                            "prompt_id": "pm1",
+                            "hook_event_name": "Stop",
+                            "permission_mode": "default",
+                            "stop_hook_active": False,
+                            "last_assistant_message": "Due dates are in, with their tests.\n\noutcome: handoff owner=reviewer ref=m1",
+                        },
+                    },
+                )
+            led.append(
+                {
+                    "id": f"demo-project-{n}",
+                    "source": source,
+                    "kind": kind,
+                    "subject_ref": subject,
+                    "actor": "human" if source == "ui" else "onloopd",
+                    "payload": payload,
+                    "at": at(minutes),
+                }
+            )
+
+
+SECOND_YAML = """# onloop.yaml: this project as onloop drives it (decision 0022); onloop's wizard and your own edits alike.
+name: website refresh
+goal: every page of the site uses the new layout, checked on each page
+roles:
+  builder: {responsibility: builds what each milestone asks, with tests, template: builder}
+  reviewer: {responsibility: reviews each change against its milestone, template: reviewer}
+checks:
+  - {name: tests, run: python -m unittest}
+roadmap:
+  - id: m1
+    title: the new layout on the home page
+    exit: [{kind: tests, value: python -m unittest test_layout}, {kind: review, value: reviewer}]
+    depends_on: []
+    owner: builder
+    estimate: {o: 0.5, m: 1, p: 2}
+  - id: m2
+    title: the new layout on every other page
+    exit: [{kind: tests, value: python -m unittest test_pages}, {kind: review, value: reviewer}]
+    depends_on: [m1]
+    owner: builder
+    estimate: {o: 1, m: 2, p: 4}
+"""
+
+
+def second_project(folder: pathlib.Path, now: str | None = None) -> None:
+    """A second driven project for the demo (0.8.0, decision 0022): set up and started, its first milestone with its
+    builder. Generic content only; nothing runs."""
+    now = ev.norm_ts(now) if now else ev.now_ts()
+    (folder / "onloop.yaml").write_text(SECOND_YAML, encoding="utf-8", newline="\n")
+    rows = [
+        (
+            "project.created",
+            "ui",
+            "project",
+            {"name": "website refresh", "how": "template", "template": "demo-todo"},
+        ),
+        (
+            "role.session_created",
+            "carrier",
+            "role:builder",
+            {
+                "role": "builder",
+                "template": "builder",
+                "session_id": "00000000-0000-4000-8000-00000000e001",
+                "s": 4.0,
+            },
+        ),
+        (
+            "role.session_created",
+            "carrier",
+            "role:reviewer",
+            {
+                "role": "reviewer",
+                "template": "reviewer",
+                "session_id": "00000000-0000-4000-8000-00000000e002",
+                "s": 3.9,
+            },
+        ),
+        ("roadmap.accepted", "ui", "project", {"milestones": ["m1", "m2"]}),
+        (
+            "milestone.sent",
+            "carrier",
+            "milestone:m1",
+            {"milestone": "m1", "owner": "builder", "generation": "g0", "delivery": "dlv-demo-w1"},
+        ),
+    ]
+    with Ledger(folder / ".onloop" / "ledger.db") as led:
+        for n, (kind, source, subject, payload) in enumerate(rows):
+            led.append(
+                {
+                    "id": f"demo-second-{n}",
+                    "source": source,
+                    "kind": kind,
+                    "subject_ref": subject,
+                    "actor": "human" if source == "ui" else "onloopd",
+                    "payload": payload,
+                }
+            )
+
+
+def held(path: pathlib.Path, now: str | None = None) -> None:
+    """A held role, for the 0.8.0 pages' frames and browser tests (decision 0021): a message to the designer, idle in
+    the demo's story, is due, and the carrier says why it waits (a usage warning halved its runs, until two hours from
+    now). An idle role, so the sidebar, its card and the held line agree. Off by default, so the
+    demo's other pages and their counts are unchanged."""
+    from onloop.carrier import deliveries
+
+    now = ev.norm_ts(now) if now else ev.now_ts()
+    with Ledger(path) as led:
+        deliveries.create(
+            led,
+            role="designer",
+            kind="message",
+            body="When the screens are settled, add the empty states too.",
+            retention_s=86400,
+            author="human",
+            channel="ui",
+            origin="human",
+            source="cli",
+        )
+        until = ev.shift_ts(now, 7200)
+        led.append(
+            {
+                "id": "demo-held-designer",
+                "source": "carrier",
+                "kind": "role.waiting",
+                "subject_ref": "role:designer",
+                "actor": "carrier",
+                "payload": {
+                    "role": "designer",
+                    "reason": f"usage warning: runs halved until {until[11:16]} UTC; budget: 2 of 2 runs in the last hour",
+                    "kind": "usage_throttle",
+                    "until": until,
+                },
+            }
+        )
 
 
 def build(path: pathlib.Path, now: str | None = None) -> str:

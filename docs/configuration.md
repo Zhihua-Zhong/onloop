@@ -12,6 +12,50 @@ validates.
 
 A top-level key that is not listed here is ignored.
 
+### The project: name, goal, roadmap (0.8.0)
+
+What onloop drives toward ([decision 0022](decisions/0022-project-goal-roadmap-and-the-driven-project.md)). The
+New-project wizard writes these keys; you can edit them by hand too, and onloop's own edits change only the lines they
+must (comments stay). A local project needs no GitHub identity: `human`, `reviewer`, `agents` and `paths` are required
+only by the merge gate, the audit and the GitHub ingest, which still refuse a file without them.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `name` | string | The project's name, one line of at most 80 characters. |
+| `goal` | string | The goal in one sentence, at most 300 characters. |
+| `roadmap` | list | Up to 12 milestones, each `{id, title, exit, depends_on, owner, estimate}`. |
+| `roles.<role>.responsibility` | string | What the role is responsible for, one line. |
+| `roles.<role>.template` | string | `builder`, `reviewer`, `tester` or `writer`: the team template it came from. |
+| `run` | string | Optional: how to run what the project makes, one line ("npm run dev, then open the address it prints"). The project's page shows it as "Run it". Without it, onloop says it only when the folder shows it (a package.json `dev` or `start` script, Django's `manage.py`, a Flask `app.py`, an `index.html`). |
+
+A milestone:
+- `id`: a short lowercase name (`m1`); `title`: a result someone can check, not an activity.
+- `exit`: 1 to 4 criteria onloop checks itself, never an agent's word: `tests` (one command, no shell, that must exit
+  0), `check` (a name in `checks:`), `review` (a role whose `outcome: done ref=<id>` comes after the files last
+  changed) or `file` (a path that must exist). At least one criterion is not a `file`.
+- `depends_on`: the milestones that must close first; no cycle.
+- `owner`: the role it is sent to. `estimate`: hours `{o, m, p}` with `o <= m <= p`, shown as a range.
+
+onloop does not send a milestone whose criteria all pass before any work (they prove nothing), sends each ready
+milestone at most once per version of the files, and asks you to look after 3 sends that did not close it.
+
+```yaml
+name: demo to-do
+goal: add tasks with due dates, list the overdue ones, and export the list to JSON, with tests
+roles:
+  builder: {responsibility: builds what each milestone asks, with tests, template: builder}
+  reviewer: {responsibility: reviews each change against its milestone, template: reviewer}
+checks:
+  - {name: tests, run: python -m unittest}
+roadmap:
+  - id: m1
+    title: tasks carry a due date
+    exit: [{kind: tests, value: python -m unittest test_due}, {kind: review, value: reviewer}]
+    depends_on: []
+    owner: builder
+    estimate: {o: 0.5, m: 1, p: 2}
+```
+
 ### Identities
 
 | Field | Type | Default | Meaning |
@@ -445,6 +489,8 @@ opt-in, or before `onloop carrier start`, the carrier only logs `would.deliver`.
 | `coordinator` | none (escalations go to you) | the carried role escalations are sent to |
 | `wall_per_day` | `4h` | carrier wall time across all roles per day |
 | `message_retention` | `30d` | how long the text onloop stores is kept before only its hash remains |
+| `budget` | the defaults | `drive` makes every role's default 30 runs an hour and 300 a day, to drive a project; a role's own `runs_per_hour` or `runs_per_day` still wins ([decision 0021](decisions/0021-a-wait-is-never-silent.md)) |
+| `run_cap` | none | the cost cap: no new run once this many have started since `onloop carrier start`. The carrier logs `carrier.cap_reached` with the runs by role and status, and alerts you; a run in flight is not cut |
 | `roles.<role>.session_id` | required | the role's existing Claude Code session (a lowercase UUID); onloop adopts it |
 | `roles.<role>.cwd` | required | the folder the session runs in; file tools are confined to it |
 | `roles.<role>.tools` | required | the built-in tools a run may see. **A shell (Bash, PowerShell or any other) is refused**: with a shell named, read-only commands run without the allowlist even under `--restricted`. A future decision will define a safe shell |
@@ -452,7 +498,7 @@ opt-in, or before `onloop carrier start`, the carrier only logs `would.deliver`.
 | `roles.<role>.model` | the CLI's | the model |
 | `roles.<role>.max_turns` | 20 | model turns per run |
 | `roles.<role>.wall`, `silence` | `20m`, `5m` | one run's wall budget, and its longest stretch without output |
-| `roles.<role>.runs_per_hour`, `runs_per_day`, `wall_per_day` | 4, 24, `2h` | the role's budget |
+| `roles.<role>.runs_per_hour`, `runs_per_day`, `wall_per_day` | 4, 24, `2h` (30, 300 with `budget: drive`) | the role's budget |
 | `roles.<role>.opt_in` | none | what onloop may do: `message`, `event`, `corrective`, `dead_waker`, `dead_waker_wake` (which needs `dead_waker`) |
 
 ```yaml
@@ -471,11 +517,40 @@ carrier:
       opt_in: [message, event]
 ```
 
+### Email (0.8.0)
+
+onloop emails the person as themselves, signed in with their own Google account
+([decision 0023](decisions/0023-email-sent-as-the-person.md)). It needs the optional extra (`onloop[email]`, for the
+OS secure store) and a Google OAuth client of the person's own, made once:
+
+1. At console.cloud.google.com, in a project of your own: enable the **Gmail API**.
+2. **Google Auth Platform**: app name `onloop`; audience **External**, status **Testing**, with your address as a test
+   user; data access: the scope `https://www.googleapis.com/auth/gmail.send` only.
+3. **Clients → Create client**: type **Desktop app**. Copy its client ID and client secret. No redirect URI is entered:
+   onloop signs in on its own port's `/oauth/callback`.
+
+```yaml
+email:
+  provider: gmail             # the only one today; Microsoft comes next
+  client_id: 1234-abc.apps.googleusercontent.com
+  client_secret: GOCSPX-...   # a desktop client's "secret" is not one, by Google's own account
+```
+
+Restart onloopd, open **Notifications** (under the bell), sign in, and type the code onloop sends you. While the client
+is in Testing, Google ends the sign-in after 7 days, and you sign in again. Nothing else in `email:` is for people:
+`endpoints:` may replace the provider's URLs with loopback ones only, for tests.
+
 ## Keeping onloopd running on Windows
 
 onloopd is meant to run all the time. On Windows, keep it alive with one Task Scheduler task (decision 0008): two
 triggers, at startup and every minute, and "do not start a new instance" (`IgnoreNew`), so a stopped onloopd is back
 within a minute and a running one is left alone.
+
+`onloop daemon start` alone keeps onloopd alive only while the computer stays on: it runs onloopd under a keeper
+(`onloop daemon keep`) that starts it again after an unexpected exit, after 30 s, then 60 s, then 120 s, at most 3
+times in 10 minutes; then it stops and writes why in onloopd.log and keeper.json. A clean stop, or a refusal because
+another onloopd already holds the ledger, is never restarted. It does not start onloopd at sign-in or after a reboot:
+that is this task's job.
 
 **Register it so that it never reaches your desktop.** Run the task **whether you are logged on or not**: Windows then
 runs it in a session of its own, with no window on your desktop at all, so not even a future regression can pop a window
@@ -536,6 +611,8 @@ the repository `gh` finds from the current directory. They run `gh`, so `gh` mus
 | `onloop ledger render` | `--file`, `--policy`, `--html` | 0 |
 | `onloop ledger next` | `--file`, `--policy`, `--role R` (required) | 0 an item, 1 empty queue |
 | `onloop watchdog` | `--file`, `--no-github`, `--repo` | 0 nothing stuck, 1 findings |
+| `onloop budget` | `--per-hour N`, `--per-day N`, `--run-cap N` (0: none): the budget every driven project shares ([decision 0022](decisions/0022-project-goal-roadmap-and-the-driven-project.md)) | 0, 2 a value refused |
+| `onloop daemon drive` | `--ledger`, `--hub-port`, `--tick`: one project's driver; the hub onloopd's supervisor starts it, not you | 0 stopped |
 | `onloop events` | `--ledger FILE` (read-only), `--kind`, `--subject`, `--source`, `--actor`, `--since TIME` and `--until TIME` (the ledger's own time), `--after SEQ`, `--limit N` (up to 500), `--json`: the ledger's events, oldest first, with the filters `/api/events` takes | 0, 1 a filter that is not valid or no ledger |
 | `onloop preflight N` | `--post`, `--json`, `--repo` | 0 |
 | `onloop slot` | `need`, `request`, `wait`, `grant`, `renew`, `release`, `status`; see [automation.md](automation.md) | `wait`: 0 granted, 3 expired, 4 timed out |

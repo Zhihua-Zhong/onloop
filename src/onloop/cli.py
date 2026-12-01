@@ -608,6 +608,108 @@ def cmd_slot(args) -> int:
     return 2
 
 
+def cmd_budget(args) -> int:
+    """`onloop budget`: the one budget every driven project shares (decision 0022), shown, or set."""
+    import time
+
+    from . import budget, registry
+
+    b = budget.for_registry(registry.path())
+    changes = {}
+    for key, value, low in (
+        ("per_hour", args.per_hour, 1),
+        ("per_day", args.per_day, 1),
+        ("run_cap", args.run_cap, 0),
+    ):
+        if value is None:
+            continue
+        if value < low:
+            _err(f"onloop: --{key.replace('_', '-')} must be at least {low}")
+            return 2
+        changes[key] = value
+    if "run_cap" in changes:
+        changes["cap_since"] = time.time()  # the cap counts runs from now
+    if changes:
+        b.configure(**changes)
+    st = b.state()
+    _say(
+        f"runs this hour: {st['this_hour']} of {st['allowed_per_hour']}"
+        + (" (halved: the plan's usage warning)" if st["throttled_until"] else "")
+    )
+    _say(f"runs today: {st['today']} of {st['per_day']}")
+    _say(f"run cap: {st['run_cap'] if st['run_cap'] else 'none'}")
+    line = budget.plan_line(st["seven_day"])
+    if line:
+        _say(line)
+    return 0
+
+
+def _fixed_ledger(args) -> bool:
+    """onloopd runs one ledger (decision 0022): one it was given (--ledger or $ONLOOP_LEDGER), or, with no registry
+    yet, an `.onloop/ledger.db` already in this folder (an install from before 0.8.0). Otherwise it is the hub: with a
+    registry, or on a first start where neither exists, so the person's first project can be created and driven."""
+    import os
+
+    from . import registry
+    from .overlay.ledger import default_path
+
+    if getattr(args, "ledger", None) or os.environ.get("ONLOOP_LEDGER"):
+        return True
+    if registry.path().exists():
+        return False
+    return default_path().exists()
+
+
+def _daemon_ledger(args) -> pathlib.Path:
+    """onloopd's ledger (decision 0022): an explicit --ledger or $ONLOOP_LEDGER exactly as before; else, with a
+    registry, the hub's own ledger next to it (never a project's: each project's driver holds its own); else
+    .onloop/ledger.db, as before."""
+    from . import registry
+
+    if _fixed_ledger(args):
+        return _ledger_path(args)
+    return registry.hub_ledger(registry.path())
+
+
+def _drive(args, ledger: pathlib.Path, state: pathlib.Path) -> int:
+    """`onloop daemon drive`: one project's driver (the supervisor starts it): the tick, the carrier, the reconcile loop
+    and the watchdog for this ledger, with no server; the global budget shared with every driven project."""
+    import os
+
+    from . import budget, registry
+    from .daemon import config as daemon_config
+    from .daemon import main as daemon
+
+    config_path = state / daemon_config.CONFIG_FILE
+    try:
+        watch = (
+            daemon_config.load(config_path)
+            if config_path.exists()
+            else daemon_config.parse(None, config_path)
+        )
+    except daemon_config.ConfigError as e:
+        _err(f"onloop: the driver does not start: {config_path}:")
+        for problem in e.problems:
+            _err(f"  - {problem}")
+        return 2
+    reg = registry.path()
+    shared = budget.Shared(
+        budget.for_registry(reg),
+        registry.project_id(state.parent),
+        lambda: [p["id"] for p in registry.driven(reg)],
+    )
+    cfg = daemon.DaemonConfig(
+        watch=watch,
+        ledger=ledger,
+        port=0,
+        tick_s=args.tick,
+        hub_port=args.hub_port,
+        hub_token=os.environ.get("ONLOOPD_HUB_TOKEN") or None,
+        shared=shared,
+    )
+    return daemon.run(cfg, say=lambda m: print(m, flush=True))
+
+
 def _ledger_path(args) -> pathlib.Path:
     from .overlay.ledger import default_path
 
@@ -1376,14 +1478,14 @@ def cmd_daemon(args) -> int:
     from .daemon import main as daemon
     from .daemon import server as daemon_server
 
-    if args.action not in ("run", "start", "stop", "status", "hook"):
+    if args.action not in ("run", "start", "stop", "status", "hook", "drive", "keep"):
         _err("onloop: say which daemon action: run, start, stop, status or hook")
         return 2
     if args.action == "hook":
         from .daemon import hook_client
 
         return hook_client.main(args.event, args.role, _ledger_path(args), args.timeout)
-    ledger = _ledger_path(args)
+    ledger = _daemon_ledger(args)
     state = ledger.resolve().parent
     if args.action == "start":
         passed = []
@@ -1391,9 +1493,22 @@ def cmd_daemon(args) -> int:
             if value is not None:
                 passed += [flag, str(value)]
         passed += ["--tick", str(args.tick)]
-        code, message = daemon.start_detached(ledger, passed)
+        code, message = daemon.start_detached(ledger, passed, hub=not _fixed_ledger(args))
         (_say if code == 0 else _err)(message)
         return code
+    if args.action == "drive":
+        return _drive(args, ledger, state)
+    if args.action == "keep":  # what `daemon start` runs: onloopd as its child, started again after a crash
+        from .daemon import keeper
+
+        passed = [] if not _fixed_ledger(args) else ["--ledger", str(ledger)]
+        for flag, value in (("--port", args.port), ("--host", args.host), ("--config", args.config)):
+            if value is not None:
+                passed += [flag, str(value)]
+        passed += ["--tick", str(args.tick)]
+        return keeper.keep(
+            [sys.executable, "-m", "onloop", "daemon", "run", *passed], state, lambda m: print(m, flush=True)
+        )
     if args.action == "run":
         from .daemon import config as daemon_config
 
@@ -1417,14 +1532,18 @@ def cmd_daemon(args) -> int:
             port=args.port if args.port is not None else (watch.port or daemon_server.DEFAULT_PORT),
             host=args.host or daemon_server.HOST,
             tick_s=args.tick,
+            fixed=_fixed_ledger(args),
         )
+        if not cfg.fixed:  # the hub: onloopd's own ledger, next to the registry
+            cfg.ledger.parent.mkdir(parents=True, exist_ok=True)
         try:
-            return daemon.run(
+            code = daemon.run(
                 cfg, say=lambda m: print(m, flush=True)
             )  # a redirected log shows each line at once
         except daemon_server.NotLoopback as e:
             _err(f"onloop: {e}")
             return 2
+        return code
     if args.action == "stop":
         code, message = daemon.request_stop(state, timeout_s=args.timeout)
         (_say if code in (0, 1) else _err)(message)
@@ -2013,6 +2132,17 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("ref", help="the evidence: a URL, a pull request, a log line")
     sp.add_argument("--ledger", help="the ledger file (default: $ONLOOP_LEDGER, else .onloop/ledger.db)")
 
+    bp = add(
+        "budget",
+        cmd_budget,
+        "show or set the one budget every driven project shares (runs an hour and a day, the run cap)",
+        policy=False,
+    )
+    bp.add_argument("--per-hour", type=int, help="runs an hour across every driven project")
+    bp.add_argument("--per-day", type=int, help="runs a day across every driven project")
+    bp.add_argument(
+        "--run-cap", type=int, help="no new run after this many from now, across projects; 0: no cap"
+    )
     dp = sub.add_parser("daemon", help="onloopd, the resident service on the loopback address")
     dsub = dp.add_subparsers(dest="action", metavar="<action>")
     for action, help_ in (
@@ -2022,7 +2152,12 @@ def build_parser() -> argparse.ArgumentParser:
             "start onloopd in the background, with no console window, and return (its log: onloopd.log)",
         ),
         ("stop", "ask the running onloopd to stop, and wait for its pid to exit"),
+        ("keep", "run onloopd under its keeper, which starts it again after a crash (what `start` runs)"),
         ("status", "print onloopd's last heartbeat and its /health answer"),
+        (
+            "drive",
+            "drive one project as the hub onloopd's driver: no server, no port (the supervisor starts it)",
+        ),
         (
             "hook",
             "post a Claude Code hook's payload (stdin) to onloopd; for a role's hook settings; never fails",
@@ -2031,7 +2166,12 @@ def build_parser() -> argparse.ArgumentParser:
         sp = dsub.add_parser(action, help=help_, description=help_)
         sp.set_defaults(fn=cmd_daemon)
         sp.add_argument("--ledger", help="the ledger file (default: $ONLOOP_LEDGER, else .onloop/ledger.db)")
-        if action in ("run", "start"):
+        if action == "drive":
+            sp.add_argument(
+                "--hub-port", type=int, required=True, help="the hub onloopd's port, for the hooks"
+            )
+            sp.add_argument("--tick", type=float, default=10.0, help="seconds between ticks (default 10)")
+        if action in ("run", "start", "keep"):
             sp.add_argument(
                 "--port",
                 type=int,
