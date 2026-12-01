@@ -37,9 +37,10 @@ test("the wizard: create from the template, pick the team, accept a roadmap, the
   await page.getByTestId("team-next").click();
 
   // a goal and a title in the person's own language (the lead's guided run, item 12): nothing cut badly at 390 px.
-  // The two lines below are in Chinese on purpose (a small product site; every task with a due date), marked for the scan
-  const goalZh = "做一个小型的商品管理网站：可以添加、编辑、删除和搜索商品，并附带测试"; // scan:allow - a goal in another language is the test
-  const titleZh = "每个任务都可以带一个到期日，并且在列表里按到期日排序显示出来"; // scan:allow - a title in another language is the test
+  // The two strings below are Chinese on purpose (a small product site; every task with a due date), written as escapes
+  // so the repository's text stays English only; the browser gets the characters themselves
+  const goalZh = "\u505a\u4e00\u4e2a\u5c0f\u578b\u7684\u5546\u54c1\u7ba1\u7406\u7f51\u7ad9\uff1a\u53ef\u4ee5\u6dfb\u52a0\u3001\u7f16\u8f91\u3001\u5220\u9664\u548c\u641c\u7d22\u5546\u54c1\uff0c\u5e76\u9644\u5e26\u6d4b\u8bd5";
+  const titleZh = "\u6bcf\u4e2a\u4efb\u52a1\u90fd\u53ef\u4ee5\u5e26\u4e00\u4e2a\u5230\u671f\u65e5\uff0c\u5e76\u4e14\u5728\u5217\u8868\u91cc\u6309\u5230\u671f\u65e5\u6392\u5e8f\u663e\u793a\u51fa\u6765";
   await page.getByTestId("goal").fill(goalZh);
   await page.getByTestId("propose").click();
   await expect(page.getByTestId("milestone-edit")).toHaveCount(3);

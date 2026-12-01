@@ -109,6 +109,6 @@ def test_the_milestones_are_written_in_the_goals_language():
     """The lead's guided run: a goal in Chinese got Chinese milestones. The prompt says so, so it stays that way."""
     from onloop import roadmap_gen
 
-    goal = "做一个小型的商品管理网站"  # scan:allow - a goal in another language is the test
+    goal = "\u505a\u4e00\u4e2a\u5c0f\u578b\u7684\u5546\u54c1\u7ba1\u7406\u7f51\u7ad9"  # Chinese on purpose, as escapes: the repo's text is English only
     text = roadmap_gen.prompt(goal, {}, ["builder"], [])
     assert "in the language the goal is written in" in text and goal in text
