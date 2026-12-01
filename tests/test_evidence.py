@@ -109,3 +109,22 @@ def test_the_check_has_no_claude_or_anthropic_variable(tmp_path, monkeypatch):
     probe = f'"{sys.executable}" probe.py'
     st = evidence.observe(tmp_path, None, {"id": "m", "exit": [{"kind": "tests", "value": probe}]})
     assert st.closed, st.conditions
+
+
+def test_a_check_never_runs_stale_bytecode(tmp_path, monkeypatch):
+    """CI on the 0.8.0 candidate: a test file changed to the same size within the same second ran from its old
+    bytecode (Python checks a .pyc by the source's size and its mtime in whole seconds), so a check that had to fail
+    passed and a broken milestone stayed closed. Each check gets a fresh bytecode folder: the sources as they are."""
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)  # as on CI: bytecode is written
+    monkeypatch.delenv("PYTHONPYCACHEPREFIX", raising=False)
+    test = tmp_path / "test_it.py"
+    good = "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_x(self):\n        self.assertEqual('a', 'a')\n"
+    test.write_text(good, encoding="utf-8")
+    argv = f"{sys.executable.replace(chr(92), '/')} -m unittest -q test_it"  # no backslash: a POSIX split
+    assert evidence._run(argv, tmp_path)[0] == "True"
+    st = test.stat()
+    test.write_text(good.replace("'a', 'a'", "'a', 'b'"), encoding="utf-8")  # same size: one letter
+    os.utime(test, ns=(st.st_atime_ns, st.st_mtime_ns))  # and the same mtime, as on a fast machine
+    assert test.stat().st_size == st.st_size
+    assert evidence._run(argv, tmp_path)[0] == "False"
+    assert not (tmp_path / "__pycache__").exists()  # nothing written into the project either

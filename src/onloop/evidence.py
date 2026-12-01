@@ -25,6 +25,7 @@ import hashlib
 import os
 import pathlib
 import shlex
+import tempfile
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -78,16 +79,21 @@ def _run(value: str, root: pathlib.Path) -> tuple[str, str, str]:
     env["PYTHONPATH"] = str(root)  # as a test runner does: the project's root on the import path
     t = time.monotonic()
     try:
-        r = procs.run(
-            argv,
-            cwd=root,
-            env=env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=TIMEOUT_S,
-        )
+        # a fresh bytecode folder for each check: Python trusts a .pyc while the source's size and its mtime (whole
+        # seconds) match, so a test changed to the same size within a second would run as it was (CI on 0.8.0). The
+        # project's own folder gets no __pycache__ from onloop either.
+        with tempfile.TemporaryDirectory(prefix="onloop-pyc-") as pyc:
+            env["PYTHONPYCACHEPREFIX"] = pyc
+            r = procs.run(
+                argv,
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=TIMEOUT_S,
+            )
     except FileNotFoundError:
         return "Unknown", "NotFound", f"{argv[0]} was not found"
     except Exception as e:  # noqa: BLE001 - a broken check is shown as broken, never as "not done"
