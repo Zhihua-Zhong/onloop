@@ -403,3 +403,17 @@ def test_a_project_wide_wait_leads_the_brief(led, monkeypatch):
         ],
     )
     assert brief.facts(led, NOW)["project_wait"] is None
+
+
+def test_the_recorded_paused_brief_leads_with_the_wait(led, monkeypatch):
+    """tools/record_brief.py's recording (a real `claude -p` answer, prompt 0.8.0-1) over the demo with the run cap
+    reached: it passes the checks, and its first sentence says work is paused, never "unusual"."""
+    from onloop import derive
+
+    rec = json.loads((REC / "brief-paused.json").read_text(encoding="utf-8"))
+    assert rec["prompt_version"] == "0.8.0-1"
+    monkeypatch.setattr(derive, "waits", lambda ledger, end: [CAP_WAIT])
+    f = brief.facts(led, NOW)
+    assert brief.check("brief", rec["output"], f) == []
+    assert "paused" in rec["output"]["sentences"][0]["text"]
+    assert "unusual" not in rec["output"]["sentences"][0]["text"]
