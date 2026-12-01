@@ -39,7 +39,7 @@ reviewer is a separate identity, and every approval is bound to one commit.
 ## Setting it up
 
 You need the [GitHub CLI](https://cli.github.com/) (`gh`) for the commands that talk to GitHub; the offline commands
-need only Python and git. Install onloop as the [README](../README.md#quickstart-v071) says, then create a repository for
+need only Python and git. Install onloop as the [README](../README.md#get-started) says, then create a repository for
 the team and generate the starter files:
 
 
