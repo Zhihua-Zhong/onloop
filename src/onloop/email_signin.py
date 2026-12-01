@@ -30,6 +30,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import os as _os
 import pathlib
 import re
 import secrets
@@ -44,6 +45,14 @@ from typing import Any
 
 from . import events as ev
 from . import secure_store
+
+
+def enabled() -> bool:
+    """0.8.0 ships without the email channel: how onloop sends mail is not decided yet (our own sending service, or
+    chat push), so the sign-in is off and the Notifications page says email is coming. ONLOOP_EMAIL=on turns it on,
+    for development and its tests; the code stays as it is."""
+    return _os.environ.get("ONLOOP_EMAIL") == "on"
+
 
 CALLBACK = "/oauth/callback"
 PENDING_S = 600  # a sign-in in flight expires after 10 minutes

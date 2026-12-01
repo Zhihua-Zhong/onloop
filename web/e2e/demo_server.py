@@ -118,7 +118,9 @@ def make_dir(root: pathlib.Path) -> pathlib.Path:
 
 def demo_email(ledger, tmp: pathlib.Path, port: int):
     """The email channel against tools/fake_oauth.py on the loopback address, and a secure store in memory: the demo never
-    reaches a real provider or the computer's own store. ONLOOP_DEMO_EMAIL=no_client shows the page before a client ID."""
+    reaches a real provider or the computer's own store. 0.8.0 ships with email off (email_signin.enabled), so the demo
+    wires it only with ONLOOP_DEMO_EMAIL=on, or =no_client for the page before a client ID; else the page says it is
+    coming."""
     from onloop import email_signin, secure_store
 
     kept: dict[str, str] = {}
@@ -223,8 +225,10 @@ def main() -> int:
             projects is not None
         ):  # the wizard's steps and the switch, as onloopd serves them (no restart here)
             routes.add("/projects/", projects.handle, locked=False)
-        channel = demo_email(writer_ledger, tmp, port)  # decision 0023, against the fake provider
-        routes.add("/notify/", notify_route.make(channel), locked=False)
+        channel = None
+        if os.environ.get("ONLOOP_DEMO_EMAIL") in ("on", "no_client"):  # decision 0023, against the fake provider
+            channel = demo_email(writer_ledger, tmp, port)
+            routes.add("/notify/", notify_route.make(channel), locked=False)
         server = srv.make_server(
             reader,
             port=port,

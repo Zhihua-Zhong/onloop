@@ -767,11 +767,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             elif url.path == "/api/secure-store":
                 body = _secure_store(self.server.writer is not None)
             elif url.path == "/api/notify":
-                body = (
-                    self.server.notify.status()
-                    if self.server.notify is not None
-                    else {"channel": "email", "state": "read_only"}
-                )
+                if self.server.notify is not None:
+                    body = self.server.notify.status()
+                elif self.server.writer is None:
+                    body = {"channel": "email", "state": "read_only"}
+                else:  # 0.8.0: no email channel yet (email_signin.enabled); the page says it is coming
+                    body = {"channel": "email", "state": "coming"}
             elif url.path == "/api/now":
                 body = views.now(reader, ev.now_ts(), self._heartbeat())
             elif url.path == "/api/home":

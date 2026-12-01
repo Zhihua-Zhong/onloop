@@ -18,7 +18,23 @@ async function sentCode(): Promise<string> {
   return code;
 }
 
+// 0.8.0 ships with email off (email_signin.enabled): the sign-in runs only against a demo started with
+// ONLOOP_DEMO_EMAIL=on, and the default demo shows what the release shows, below.
+const EMAIL_ON = process.env.ONLOOP_DEMO_EMAIL === "on";
+
+test("0.8.0: email is coming, and nothing on the page can be clicked to set it up", async ({ page }) => {
+  test.skip(EMAIL_ON, "the demo has email on");
+  await page.goto("/#/notifications");
+  await expect(page.getByTestId("notify-answer")).toHaveText("onloop reaches you here only: on Home and under the bell.");
+  await expect(page.getByTestId("email-coming")).toContainText("Email: coming");
+  await expect(page.getByTestId("view-notifications").getByRole("button")).toHaveCount(0);
+  await expect(page.getByTestId("email-card")).toHaveCount(0);
+  const posted = await page.request.post("/ui/notify/begin", { data: { address: "x@example.test" }, failOnStatusCode: false }); // scan:allow - a reserved test domain
+  expect(posted.status()).toBeGreaterThanOrEqual(400); // no sign-in route behind the page either
+});
+
 test("email: signed in, verified with the code, then signed out; nothing secret on the page", async ({ page }) => {
+  test.skip(!EMAIL_ON, "email is off in 0.8.0; ONLOOP_DEMO_EMAIL=on runs this");
   await page.goto("/#/notifications");
   await expect(page.getByTestId("notify-answer")).toHaveText("onloop reaches you here only: on Home and under the bell.");
   await expect(page.getByTestId("email-badge")).toHaveText("Off");

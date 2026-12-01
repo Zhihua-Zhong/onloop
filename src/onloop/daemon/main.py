@@ -473,7 +473,8 @@ def _run_locked(
     from . import notify_route
 
     channel = None
-    if cfg.hub_port is None:  # the person's channel lives with the onloopd that serves the pages
+    # the person's channel lives with the onloopd that serves the pages; off in 0.8.0 (email_signin.enabled)
+    if cfg.hub_port is None and email_signin.enabled():
         channel = email_signin.Channel(
             email_signin.Client.from_config(cfg.watch.email), ledger, state, 0, write_lock=write_lock
         )

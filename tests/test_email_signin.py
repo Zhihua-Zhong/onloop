@@ -300,3 +300,28 @@ def test_the_page_signs_in_through_onloopd_and_the_browser_comes_back_to_notific
     sent = re.search(r"\b(\d{6})\b", fake.sent[0]["text"]).group(1)
     assert call(port, "POST", "/ui/notify/verify", {"code": sent}, h)[1]["state"] == "verified"
     assert call(port, "POST", "/ui/notify/sign-out", {}, h)[1]["state"] == "signed_out"
+
+
+def test_0_8_0_ships_with_email_off_and_says_it_is_coming(tmp_path, monkeypatch):
+    """The sign-in is built but not shipped: how onloop sends mail is not decided yet. Off by default, onloopd wires no
+    channel; the page reads "coming", and no sign-in route answers behind it. ONLOOP_EMAIL=on turns it on."""
+    monkeypatch.delenv("ONLOOP_EMAIL", raising=False)
+    assert email_signin.enabled() is False
+    monkeypatch.setenv("ONLOOP_EMAIL", "on")
+    assert email_signin.enabled() is True
+    led = Ledger(tmp_path / "ledger.db")
+    ui = tmp_path / "ui"
+    ui.mkdir()
+    (ui / "index.html").write_text("<!doctype html><title>onloop</title>", encoding="utf-8")
+    routes = Routes(led, threading.Lock())
+    server = srv.make_server(led, port=0, writer=routes, token="t" * 43, ui_dir=ui)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        port = server.server_address[1]
+        assert call(port, "GET", "/api/notify")[1] == {"channel": "email", "state": "coming"}
+        assert call(port, "POST", "/ui/notify/begin", {"address": ADDRESS}, page(port))[0] == 404
+        assert call(port, "GET", "/oauth/callback?state=x&code=y")[0] == 404
+    finally:
+        server.shutdown()
+        server.server_close()
+        led.close()

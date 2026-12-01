@@ -14,8 +14,9 @@ import { Card, CardContent, CardHeader, CardTitle, Input, Skeleton } from "@/com
 
 export function NotificationsView({ params }: { params: URLSearchParams }) {
   const st = useQuery({ queryKey: ["notify"], queryFn: notifyApi.status });
-  const store = useQuery({ queryKey: ["secure-store"], queryFn: notifyApi.store, staleTime: 600_000 });
   const s = st.data;
+  // the secure store matters only once email can be set up (not in 0.8.0, where the channel is coming)
+  const store = useQuery({ queryKey: ["secure-store"], queryFn: notifyApi.store, staleTime: 600_000, enabled: !!s && s.state !== "coming" });
   const back = params.get("signin");
   return (
     <div className="mx-auto w-full max-w-[760px] px-4 py-6 md:px-8" data-testid="view-notifications">
@@ -36,8 +37,22 @@ export function NotificationsView({ params }: { params: URLSearchParams }) {
               {s.last_words}
             </p>
           )}
-          <EmailCard s={s} storeOk={store.data?.ok ?? null} storeWords={store.data?.words ?? null} />
-          <p className="text-xs text-muted">Slack and a phone push service come later, as more channels here.</p>
+          {s.state === "coming" ? (
+            // 0.8.0: how onloop sends mail is not decided yet, so there is nothing to set up: no button, one plain line
+            <Card data-testid="email-coming">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-sm">
+                  <Mail className="size-4 text-muted" aria-hidden /> Email: coming
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="text-sm text-muted">Email, chat and phone notifications come in a later version. Until then, what needs you shows on Home and under the bell.</CardContent>
+            </Card>
+          ) : (
+            <>
+              <EmailCard s={s} storeOk={store.data?.ok ?? null} storeWords={store.data?.words ?? null} />
+              <p className="text-xs text-muted">Slack and a phone push service come later, as more channels here.</p>
+            </>
+          )}
         </div>
       )}
     </div>

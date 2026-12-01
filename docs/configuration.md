@@ -517,7 +517,12 @@ carrier:
       opt_in: [message, event]
 ```
 
-### Email (0.8.0)
+### Email (built, off in 0.8.0)
+
+**0.8.0 ships with email off.** How onloop sends mail is not decided yet, so onloopd wires no email channel and the
+Notifications page says email is coming; what needs you shows on Home and under the bell. The sign-in below is built
+and tested, and `ONLOOP_EMAIL=on` in onloopd's environment turns it on for development. Everything else in this
+section applies only then.
 
 onloop emails the person as themselves, signed in with their own Google account
 ([decision 0023](decisions/0023-email-sent-as-the-person.md)). It needs the optional extra (`onloop[email]`, for the

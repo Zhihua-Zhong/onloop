@@ -572,7 +572,7 @@ export const projectsApi = {
 export type NotifyAction = "begin" | "send-code" | "verify" | "sign-out";
 export interface NotifyModel {
   channel: "email";
-  state: "no_client" | "signed_out" | "unverified" | "verified" | "read_only";
+  state: "coming" | "no_client" | "signed_out" | "unverified" | "verified" | "read_only"; // coming: 0.8.0 ships without email
   provider?: string;
   provider_label?: string;
   address?: string | null;
