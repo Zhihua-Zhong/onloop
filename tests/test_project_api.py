@@ -294,3 +294,12 @@ def test_with_no_project_looked_at_the_switcher_names_the_workspace(tmp_path):
         tmp_path / "t" / "ledger.db", fixed=False, reg=reg
     )  # first project looked at
     assert looked.listing()["own"] is None
+
+
+def test_a_hubs_own_ledger_names_no_workspace(tmp_path):
+    """The release check of 0.8.0: a fresh hub's switcher read "onloopd · observed", the name of its own state folder.
+    A hub's own ledger is nobody's workspace: with no project yet, the listing names none, and the page says
+    "No project yet"."""
+    reg = tmp_path / "data" / "projects.json"
+    hub = project_route.ProjectsAPI(registry.hub_ledger(reg), fixed=False, reg=reg)
+    assert hub.listing()["own"] is None and hub.listing()["projects"] == []

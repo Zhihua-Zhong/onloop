@@ -502,10 +502,13 @@ function ProjectsBlock() {
   const ov = useOverview();
   const chosen = useLookedAtId();
   const l = list.data;
-  const id = chosen ?? l?.here ?? l?.looked_at ?? undefined;
-  const has = !!l && (!!l.here || (!l.fixed && (!!l.looked_at || !!chosen)));
+  // a remembered choice counts only while that project is still listed (an archived one, or another onloop's, is not)
+  const known = chosen && l?.projects.some((p) => p.id === chosen) ? chosen : null;
+  const id = known ?? l?.here ?? l?.looked_at ?? undefined;
+  const has = !!l && (!!l.here || (!l.fixed && (!!l.looked_at || !!known)));
   const project = useQuery({ queryKey: ["project", id ?? "looked-at"], queryFn: () => projectsApi.project(id), enabled: has, refetchInterval: 15_000 });
-  const waiting = list.isLoading || ov.isLoading || (has && project.isLoading);
+  // what failed never holds the page: a failed read shows what is there, not a placeholder
+  const waiting = list.isLoading || ov.isLoading || (has && project.isLoading && !project.isError);
   if (waiting) return <Skeleton className="h-44" data-testid="home-projects-loading" />;
   return (
     <>
@@ -544,9 +547,10 @@ function ProjectOnHome() {
   const l = list.data;
   // the project these pages look at: this onloopd's own project, or on a hub the one chosen (else the first driven)
   const chosen = useLookedAtId();
-  const id = chosen ?? l?.here ?? l?.looked_at ?? undefined;
+  const known = chosen && l?.projects.some((p) => p.id === chosen) ? chosen : null; // a listed project only
+  const id = known ?? l?.here ?? l?.looked_at ?? undefined;
   // the project these pages are about, driven or not yet: Home answers "how far from the goal" with one project too
-  const has = !!l && (!!l.here || (!l.fixed && (!!l.looked_at || !!chosen)));
+  const has = !!l && (!!l.here || (!l.fixed && (!!l.looked_at || !!known)));
   const q = useQuery({ queryKey: ["project", id ?? "looked-at"], queryFn: () => projectsApi.project(id), enabled: has, refetchInterval: 15_000 });
   const ov = useOverview().data;
   if (!has || !q.data) return null;

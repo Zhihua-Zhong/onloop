@@ -49,6 +49,15 @@ test("with no project looked at, the switcher names the workspace these pages sh
   await expect(box.getByTestId("project-switcher")).not.toContainText("No project");
 });
 
+test("a remembered project that no longer exists never holds Home on its placeholder", async ({ page, context }) => {
+  // the release check of 0.8.0: a browser that had looked at a project of another run kept its id, Home waited on it
+  // for ever, and "Start your first project" never showed
+  await context.addCookies([{ name: "onloop_project", value: "000000000000", domain: "localhost", path: "/" }]);
+  await page.goto("/#/");
+  await expect(page.getByTestId("brief")).toBeVisible();
+  await expect(page.locator(".animate-shimmer")).toHaveCount(0, { timeout: 5000 });
+});
+
 test("Home answers what needs me, how it went and what came out, and lists no rule alert", async ({ page }) => {
   await page.goto("/#/");
   // the demo serves the smart layer's recorded brief (tests/fixtures/brief), marked as written, with its facts' hash

@@ -187,8 +187,9 @@ class ProjectsAPI:
             "here": here["id"] if here else None,
             "looked_at": looked["id"] if looked else None,
             # what the pages read when no project is looked at: this onloopd's own ledger, by its name
+            # a hub's own state ledger is nobody's workspace: with no project yet, the switcher says so
             "own": None
-            if looked
+            if looked or self.ledger_path == registry.hub_ledger(self.reg).resolve()
             else {"name": self.own_name, "state": "driven" if self.own_driven else "observed"},
             "fixed": self.fixed,
             "max_driven": registry.MAX_DRIVEN,
