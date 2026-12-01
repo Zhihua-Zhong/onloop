@@ -1,3 +1,47 @@
+# onloop 0.8.0
+
+**0.8.0 lets a project drive itself, with you on the loop.** Give it a goal in one sentence. onloop proposes a
+roadmap of milestones, each with checks it can run itself; you edit and accept it, pick the team, and press Start
+driving. onloop then hands each ready milestone to the agent that owns it, closes it only on evidence it checked
+itself, keeps going after a crash, says why whenever work waits, and asks you only what needs a person.
+
+## Install
+
+```bash
+pip install "onloop @ https://github.com/Zhihua-Zhong/onloop/releases/download/v0.8.0/onloop-0.8.0-py3-none-any.whl"
+onloop selftest
+onloop daemon start            # then open http://localhost:8790 and click New project
+```
+
+You need Python 3.11 or later, and [Claude Code](https://github.com/anthropics/claude-code) signed in to your own
+subscription; onloop never uses an API key. [The guided run](docs/guided-run.md) walks a first project from start
+to finish.
+
+## What is new
+
+- **Projects driven to a goal**: the New-project wizard (the demo template or a folder of your own, the team, the
+  goal, the roadmap), then a reconcile loop that sends each ready milestone to its owner and closes it only on checks
+  onloop runs itself.
+- **A project's page**: how far from the goal, what is in the way, what the owner is doing now, a time left learned
+  from real durations, and what each milestone produced.
+- **Several projects at once**, each in a driver of its own, with one budget they share.
+- **Every wait says why**, in plain words, on Home and on each agent's card.
+- **It keeps itself running**: a keeper restarts onloopd after a crash, and a watchdog restarts a stopped agent
+  runner, each a few times before it tells you. No window ever opens.
+
+## Not in this version
+
+- **Email notifications** are built but off: how onloop sends mail is not decided yet. The Notifications page says
+  so; what needs you shows on Home and under the bell.
+
+## Upgrading from 0.7
+
+- The ledger's schema does not change: a 0.7.1 ledger opens as it is.
+- Projects are kept in a project list of their own (`projects.json`) with their budget beside it (`budget.db`). An
+  onloopd started with `--ledger` serves that ledger as before.
+
+See [CHANGELOG.md](CHANGELOG.md) for the details. The notes for 0.7.1 follow.
+
 # onloop 0.7.1
 
 0.7.1 is the first published release of 0.7. Version 0.7.0 was tagged but never published: CI on its tag failed a

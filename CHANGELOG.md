@@ -6,60 +6,65 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
-### Added
+## [0.8.0] - 2026-12-01
 
-- Projects, driven to a goal ([decision 0022](docs/decisions/0022-project-goal-roadmap-and-the-driven-project.md)):
-  - the New-project wizard: create from the demo template or import a folder (onloop says what it found first), pick
-    the team (one Claude Code session per role, never a shell), write the goal, edit and accept a proposed roadmap;
-  - a roadmap of milestones whose checks onloop runs itself, and a reconcile loop that sends each ready milestone to
-    its owner, closes it only on evidence, reopens it after a later change, and asks you after 3 sends;
-  - a project's Home: how far from the goal, what is in the way, and a first-project checklist that completes from
-    real events;
-  - several projects driven at once (up to 3): one hub onloopd on its one port, a supervisor, and a windowless driver
-    process per project that a crash in another never stops; "Start driving" and "Stop driving" each ask first;
-    looking at a project is read-only. An onloopd started with `--ledger` drives only its own ledger, as before;
-    with no project looked at, the switcher names the workspace the pages show (its folder's name, observed or
-    driven), never "No project here";
-  - one budget every driven project shares (`budget.db`, `onloop budget`): runs an hour and a day, a run cap, equal
-    shares; a usage warning halves every project's rate, and the overview shows the plan's own seven-day figure.
-  - [the guided run](docs/guided-run.md): a one-page start for a first run on the demo project. Its dry run fixed:
-    Start driving now starts the project's carrier; a first start becomes the hub; a milestone whose delivery was
-    cancelled goes out again; a milestone under review is not sent to its owner again; a closed milestone reopens on
-    a failing check, not on an approval later work made older; the proposed roadmap ends each milestone with the
-    reviewer's review when the team has one.
+0.8.0 lets a project drive itself. You give it a goal in one sentence; onloop proposes a roadmap of milestones, each
+with checks it can run itself; you edit and accept it, pick the team, and press Start driving. From then on onloop
+hands each ready milestone to its owner, closes it only on evidence, and asks you only what needs a person.
 
-- Notifications, by email ([decision 0023](docs/decisions/0023-email-sent-as-the-person.md)): a Notifications page
-  (under the bell) where the person signs in with their own Google account, as a desktop app does (PKCE, the redirect
-  on onloopd's own port, scope `gmail.send` only), and verifies the address with a six-digit code. The sign-in is kept
-  in the OS secure store, never in a file, the ledger or a log; nothing is sent to an unverified address. It waits on
-  the person's Google client ID (`email:` in onloopd.yaml); the tests use a fake provider.
+### What you can do now
 
-- `onloop daemon start` runs onloopd under a keeper that starts it again after a crash (after 30 s, 60 s, 120 s; at
-  most 3 times in 10 minutes, then it stops and says so), and `onloop daemon stop` stops both. A failed heartbeat
-  write, or a failed tick, is logged and counted and never ends onloopd; an atomic write retries the replace while
-  another process holds the file open (Windows). Found by the guided run: one PermissionError ended the hub.
-  A client that goes away mid-request (a closed tab, an ended poll) is counted, never logged as a traceback.
-
-- A wait is never silent ([decision 0021](docs/decisions/0021-a-wait-is-never-silent.md)): the carrier logs why a
-  role's due work is held back (`role.waiting`), and Home and each agent's card say it in plain words, with what
-  you can do and when it lifts. A wait across the whole project (the run cap, the plan near its limit) leads the
-  brief, the written one too (`project_wait`, prompt 0.8.0-1: a written brief that does not open with it is not
-  taken), and never makes a role's quiet "unusual".
-- `carrier.budget: drive` (30 runs an hour and 300 a day per role by default) and `carrier.run_cap`, a cost cap that
-  stops new runs cleanly and reports them (`carrier.cap_reached`).
-- onloopd's watchdog over its carrier: a grace period, a backoff, at most 3 restarts in 10 minutes, then an alert; and
-  an alert for a delivery due with no run and no stated reason.
-
-- The secure store for email sign-ins (0.8.0 §5.2, not yet connected to a sign-in): the optional extra
-  `onloop[email]` (keyring, pinned with hashes in `requirements/email-windows.txt`), and `GET /api/secure-store`, a
-  self-check run in onloopd's own process that says in plain words whether this run mode can keep a sign-in. Never plain
-  text: with no secure store, nothing is stored. A token over the Windows Credential Manager's 2,560-byte cap goes to
-  a file encrypted to your Windows logon (DPAPI).
+- **Start a project** from the New-project wizard: from the demo template, or a folder of your own (onloop says what
+  it found first, and a folder browser picks it). Pick the team: builder, reviewer, tester, writer, or roles you write
+  yourself, each card saying what the role does. Write the goal in your own language, and the roadmap comes back in
+  it. Edit the milestones and their checks, then accept.
+- **Drive it** ([decision 0022](docs/decisions/0022-project-goal-roadmap-and-the-driven-project.md)): onloop sends
+  each ready milestone to its owner, closes it only when the checks it runs itself pass (tests, a command you name,
+  a file, the reviewer's approval), keeps each change as a snapshot, reopens a milestone a later change breaks, and
+  asks you after 3 sends that came to nothing. "Start driving" and "Stop driving" each ask first.
+- **A project's page**: how far from the goal, what is in the way, what the owner is doing now, a time left learned
+  from how long milestones really took, what each milestone produced, and the evidence its close rests on, as it
+  stood when it closed.
+- **Several projects at once** (up to 3): one onloopd serves them all, each project runs in a driver of its own that a
+  crash in another never stops, and the switcher says which project the pages show.
+- **One budget for every project** (`onloop budget`): runs an hour and a day, a run cap, fair shares; near your
+  Claude plan's limit every project slows down, and the overview shows the plan's own seven-day figure.
+- **Every wait says why** ([decision 0021](docs/decisions/0021-a-wait-is-never-silent.md)): when a role's due work
+  is held back, Home and its card say why in plain words, what you can do, and when it lifts. A wait across the whole
+  project (the run cap, the plan near its limit) opens the brief and is never called unusual.
+- **onloop keeps itself running**: `onloop daemon start` runs onloopd under a keeper that starts it again after a
+  crash (after 30 s, 60 s, 120 s; at most 3 times in 10 minutes, then it stops and says why), and onloopd's watchdog
+  restarts a stopped agent runner the same way, then tells you. No window opens, ever.
+- **[The guided run](docs/guided-run.md)**: a first run on the demo project, start to finish, in plain steps.
+- **Notifications** (under the bell): in this version, onloop reaches you on Home and under the bell. Email is built
+  ([decision 0023](docs/decisions/0023-email-sent-as-the-person.md)) but off: how onloop sends mail is not decided
+  yet, so the page says it is coming and offers nothing to click.
 
 ### Fixed
 
-- A second onloopd on the same ledger is refused from its first moment (`onloopd.lock`), not only once the first is
-  listening. Before, one started during the first one's startup could release the first one's live run as orphaned.
+- A second onloopd on the same ledger is refused from its first moment (`onloopd.lock`).
+- A held file never ends onloopd: an atomic write retries while another process holds the file open (Windows), and
+  a failed heartbeat or tick is counted and logged. A browser that goes away mid-request is counted, never logged as a
+  traceback.
+- A turn acknowledges only the item it answered; a hand-off nobody picked up goes again, to the role it was handed to;
+  a milestone waiting on your answer no longer holds its owner's next line.
+- Home counts deliveries as merges, or milestones closed when no merges are read, never both summed.
+- The page's build is tied to its sources (`GET /health` says whether it is fresh), and onloopd warns at start when
+  the built page is older than its sources.
+
+### Upgrading from 0.7
+
+- The ledger's schema does not change: a 0.7.1 ledger opens as it is. 0.8.0 adds event kinds only.
+- Projects are kept in a project list of their own (`projects.json`, `ONLOOP_REGISTRY` moves it) and their budget in
+  `budget.db` beside it. An onloopd started with `--ledger` serves that ledger as before, and drives nothing else.
+- The email sign-in and the `email:` block of onloopd.yaml do nothing in 0.8.0 unless `ONLOOP_EMAIL=on`; the
+  optional extra `onloop[email]` (the OS secure store) stays optional.
+
+### For contributors
+
+- `tools/overnight.py`: the unattended overnight run against the product itself, with its fault schedule
+  (`--port`, `--start-at`, `--stop-at`, `--run-cap`). `tools/record_brief.py` records the smart layer's brief.
+- The repository's text is English only; a test that needs another language writes it as escapes.
 
 ## [0.7.1] - 2026-11-28
 
