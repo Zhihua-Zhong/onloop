@@ -226,7 +226,10 @@ def main() -> int:
         ):  # the wizard's steps and the switch, as onloopd serves them (no restart here)
             routes.add("/projects/", projects.handle, locked=False)
         channel = None
-        if os.environ.get("ONLOOP_DEMO_EMAIL") in ("on", "no_client"):  # decision 0023, against the fake provider
+        if os.environ.get("ONLOOP_DEMO_EMAIL") in (
+            "on",
+            "no_client",
+        ):  # decision 0023, against the fake provider
             channel = demo_email(writer_ledger, tmp, port)
             routes.add("/notify/", notify_route.make(channel), locked=False)
         server = srv.make_server(
