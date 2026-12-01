@@ -6,8 +6,6 @@
 [![Licence](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
 [![CI](https://github.com/Zhihua-Zhong/onloop/actions/workflows/ci.yml/badge.svg)](https://github.com/Zhihua-Zhong/onloop/actions/workflows/ci.yml)
 
-English · [简体中文](README.zh-CN.md) <!-- scan:allow: the link to the Simplified-Chinese README -->
-
 ![How onloop works: you set the goal and decide once; onloop's control plane plans, hands out work, verifies it and watches; the agents (Claude Code) work under rules on every turn; one event ledger records it all](docs/img/architecture.png)
 
 <sub>The whole design. The roadmap, the evidence gate, the shared budget, several projects at once and the watchdog's
