@@ -33,9 +33,9 @@ email = [
     "jaraco.classes==3.4.0",
     "jaraco.functools==4.6.0",
     "jaraco.context==6.1.2",
-    "more-itertools==11.1.0",
+    "more-itertools==11.2.1",
 ]
-dev = ["pytest>=8", "ruff==0.17.3", "cryptography>=42"]
+dev = ["pytest>=8", "ruff==0.17.6", "cryptography>=42"]
 
 [project.scripts]
 onloop = "onloop.cli:main"
